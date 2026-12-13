@@ -110,7 +110,7 @@ class Captura:
             inicio = time.monotonic()
             try:
                 self.registra("/streaming/reconciliacao", "snapshot", self.get(caminho))
-            except Exception as exc:  # noqa: BLE001
+            except Exception:  # noqa: BLE001
                 pass
             self.parar.wait(max(0.0, 5.0 - (time.monotonic() - inicio)))
 

@@ -36,7 +36,7 @@ const EXPLAIN_SCENARIOS = [
 ]
 
 export default function Reindexacao() {
-  const { call, loading } = useApi()
+  const { call } = useApi()
   const [indexes, setIndexes] = useState([])
   const [result, setResult] = useState(null)
   const [selected, setSelected] = useState(null)
