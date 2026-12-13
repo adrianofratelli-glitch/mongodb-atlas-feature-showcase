@@ -27,6 +27,16 @@ updates:
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
+      - dependency-name: "anyio"  # teto declarado no manifesto
+        versions: [">=5"]
+      - dependency-name: "pypdf"  # teto declarado no manifesto
+        versions: [">=8"]
+      - dependency-name: "pytest"  # teto declarado no manifesto
+        versions: [">=10"]
+      - dependency-name: "starlette"  # teto declarado no manifesto
+        versions: [">=2"]
+      - dependency-name: "urllib3"  # teto declarado no manifesto
+        versions: [">=3"]
   - package-ecosystem: npm
     directory: "/frontend"
     versioning-strategy: increase-if-necessary
