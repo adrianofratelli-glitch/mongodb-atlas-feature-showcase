@@ -105,6 +105,32 @@ de índice em rolling, visível em vez de apenas afirmada.
 python scripts/live_monitor.py
 ```
 
+## Variáveis de ambiente (`backend/.env`, a partir de `backend/.env.example`)
+
+Credenciais só em `backend/.env` (gitignored); o frontend só vê `VITE_DEMO_API_TOKEN`. A env do streaming é lida em
+`backend/routers/streaming.py` (e em `scripts/setup-asp*.js`/`scripts/ambiente.sh`), não em `backend/settings.py`.
+
+- Conexão: `MONGO_URI`, `MONGO_DB` (padrão `POC`), `MONGO_TIMEOUT_MS` (8000).
+- Admin API (Online Archive M10+, failover, métricas de CPU): `ATLAS_PUBLIC_KEY`, `ATLAS_PRIVATE_KEY`, `ATLAS_PROJECT_ID`,
+  `ATLAS_CLUSTER`. `ATLAS_TIER_INICIAL`/`ATLAS_MIN_TIER` existem no `.env.example`, mas nenhum código os lê.
+- Segurança: `DEMO_ADMIN_TOKEN` (mutação fora do loopback; espelhar em `frontend/.env` como `VITE_DEMO_API_TOKEN`),
+  `ALLOWED_ORIGINS` (`http://localhost:5174,http://127.0.0.1:5174`), `MAX_REQUEST_BYTES` (1 MiB).
+  `VITE_API_PROXY_TARGET` aponta o proxy do Vite para outro backend.
+- Streaming: `STREAMING_DB` (`pix`), `GEO_DB` (`geo`), `KAFKA_BROKERS` (padrão do código `localhost:19092`, herança do
+  Redpanda; o broker de `scripts/kafka-local.sh` escuta em `localhost:9092`), `CONNECT_URL` (`http://localhost:8083`),
+  `CONNECT_CONNECTOR_NAME` (`atlas-pix-source`), `KAFKA_CONSUMER_GROUP` (`showcase-pix-observer`), `STREAMING_AO_VIVO` (`0`).
+- ASP: `ASP_ENABLED` (`false`), `ASP_CONNECTION_STRING`, `ASP_CONNECTION_NAME` (`atlasCluster`), `ASP_PROCESSOR_NAME`
+  (`pixJanelas5s`), `ASP_GEO_PROCESSOR_NAME` (`geoSinais30s`), `ASP_TIER` (`SP10`, medido; não provisione SP30 por nota antiga).
+- Ajustes do gerador: `STREAMING_MODO_ESCRITA` (`individual`), `STREAMING_DEMO_TPS_INDIVIDUAL` (2.000),
+  `STREAMING_DEMO_TPS` (8.000, lote), `STREAMING_DEMO_DURATION_S` (30), `STREAMING_CS_PARTICOES` (4),
+  `STREAMING_CS_CHECKPOINT_MAX_S` (600; checkpoint mais velho é descartado ao subir o worker e os eventos do intervalo são
+  pulados; 0 desliga), `STREAMING_ESCRITA_TIMEOUT_MS` (15.000), `STREAMING_TTL_SEGUNDOS` (300), `STREAMING_DROP_ACIMA_DE`
+  (25.000), `STREAMING_CONCEPT_TPS` (200), `STREAMING_PERFIL_VALORES` (`varejo`), `STREAMING_CARTAO_PCT` (18; 0 = só PIX),
+  `STREAMING_SINAL_KMH` (900), `STREAMING_SINAL_MIN_KM` (200), `STREAMING_SINAL_MIN_MIN` (1).
+- 2.000 TPS individual é o último alvo entregue por inteiro com pós-commit < 35 ms; o teto da API (15.000 TPS) não é
+  alegação de capacidade (ver `docs/setup-streaming.md`).
+- `bin/overview`: `OVERVIEW_AUTO_DOWN_MIN` (45; 0 desliga o `down` automático).
+
 ## Notas
 
 - Change Streams exigem replica set ou cluster shardado (todo cluster Atlas atende, incluindo os tiers gratuito/Flex, com limite de 5 e 10 change streams respectivamente). Fontes e data de cada nota de versão/tier: `docs/status-de-produto.md`.
