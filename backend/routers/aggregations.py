@@ -14,7 +14,7 @@ router = APIRouter(prefix="/aggregations", tags=["Aggregations"])
 # frequência (produtos/avaliações são semeados, não escritos ao vivo), então
 # um TTL curto elimina o scan repetido sem esconder uma mudança real por
 # muito tempo. Mesmo padrão de `_cluster_cache`/`_folga_cache` em
-# `streaming.py`.
+# `routers/streaming/diagnostico.py`.
 LOOKUP_CACHE_TTL_S = 45
 _lookup_cache: dict[int, dict] = {}
 

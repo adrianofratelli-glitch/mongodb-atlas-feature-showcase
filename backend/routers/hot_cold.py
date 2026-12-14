@@ -99,7 +99,7 @@ def _margem_erro_estimada(count_extrapolado: int, sampled_count: int, sampled_to
     contagem exata. O erro padrão de uma proporção amostral p com tamanho de
     amostra n é `sqrt(p*(1-p)/n)`; convertido para a escala do count
     extrapolado (multiplicando por total_docs), isso vira a margem de erro
-    absoluta que falta no payload hoje. Mesmo rigor que streaming.py e
+    absoluta que falta no payload hoje. Mesmo rigor que routers/streaming/ e
     transactions.py já aplicam a métricas medidas — aqui a métrica é
     estimada, então a margem é a honestidade equivalente.
     """

@@ -78,7 +78,7 @@ responsabilidades por arquivo. A versão curta:
 │   │   ├── schema_validation.py # Demo de JSON Schema com collMod
 │   │   ├── change_streams.py    # Observador de change stream
 │   │   ├── transactions.py      # Transações ACID multi-documento
-│   │   ├── streaming.py         # Gerador + Change Streams / Kafka / ASP (SSE)
+│   │   ├── streaming/           # pacote: gerador + Change Streams / Kafka / ASP (SSE), um módulo por assunto
 │   │   ├── replay.py            # fallback gravado do módulo 07
 │   │   └── tese.py              # /tese/medir: uma operação medida por capacidade
 │   ├── data/                    # municipios.json (canal cartão) e replay_streaming.json
@@ -108,7 +108,7 @@ python scripts/live_monitor.py
 ## Variáveis de ambiente (`backend/.env`, a partir de `backend/.env.example`)
 
 Credenciais só em `backend/.env` (gitignored); o frontend só vê `VITE_DEMO_API_TOKEN`. A env do streaming é lida em
-`backend/routers/streaming.py` (e em `scripts/setup-asp*.js`/`scripts/ambiente.sh`), não em `backend/settings.py`.
+`backend/routers/streaming/config.py` (e em `scripts/setup-asp*.js`/`scripts/ambiente.sh`), não em `backend/settings.py`.
 
 - Conexão: `MONGO_URI`, `MONGO_DB` (padrão `POC`), `MONGO_TIMEOUT_MS` (8000).
 - Admin API (Online Archive M10+, failover, métricas de CPU): `ATLAS_PUBLIC_KEY`, `ATLAS_PRIVATE_KEY`, `ATLAS_PROJECT_ID`,

@@ -97,7 +97,7 @@ def test_preflight_reports_required_collections(monkeypatch):
     async def _vazio():
         return {}
 
-    monkeypatch.setattr(main.streaming, "preflight_checks", _vazio)
+    monkeypatch.setattr(main.streaming.diagnostico, "preflight_checks", _vazio)
     response = client.get("/preflight")
     assert response.status_code == 200
     assert response.json()["ready"] is True
@@ -111,7 +111,7 @@ def test_preflight_reprova_quando_o_streaming_precisa_de_acao(monkeypatch):
     async def _colecao_cheia():
         return {"streaming_colecao": {"ok": False, "message": "5000000 documentos — rode o Reset"}}
 
-    monkeypatch.setattr(main.streaming, "preflight_checks", _colecao_cheia)
+    monkeypatch.setattr(main.streaming.diagnostico, "preflight_checks", _colecao_cheia)
     response = client.get("/preflight")
     assert response.status_code == 503
     assert response.json()["ready"] is False
@@ -127,7 +127,7 @@ def test_preflight_nao_reprova_por_kafka_ou_asp_ausentes(monkeypatch):
             "streaming_asp": {"ok": False, "message": "ASP_ENABLED=false"},
         }
 
-    monkeypatch.setattr(main.streaming, "preflight_checks", _kafka_asp_ausentes)
+    monkeypatch.setattr(main.streaming.diagnostico, "preflight_checks", _kafka_asp_ausentes)
     response = client.get("/preflight")
     assert response.status_code == 200
     assert response.json()["ready"] is True

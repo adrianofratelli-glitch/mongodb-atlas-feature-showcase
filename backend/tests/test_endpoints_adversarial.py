@@ -168,7 +168,7 @@ def test_dlq_paginacao_hostil_e_grampeada(monkeypatch, q, esperado):
         def find(self, *_a, **_k):
             return Cursor()
 
-    monkeypatch.setattr(streaming, "sdb", {streaming.COL_DLQ: Col()})
+    monkeypatch.setattr(streaming.conexao, "sdb", {streaming.COL_DLQ: Col()})
     r = client.get(f"/streaming/asp/dlq?{q}")
     assert r.status_code == 200
     assert capturado["n"] == esperado
@@ -277,7 +277,7 @@ def test_preflight_sem_mongo_diz_o_que_falta(monkeypatch):
 
     monkeypatch.setattr(main, "readiness", lambda: (False, "MongoDB indisponível: ServerSelectionTimeoutError"))
 
-    monkeypatch.setattr(main.streaming, "preflight_atlas_admin", lambda: {"ok": False, "message": "não configurada"})
+    monkeypatch.setattr(main.streaming.atlas_admin, "preflight_atlas_admin", lambda: {"ok": False, "message": "não configurada"})
     r = client.get("/preflight")
     assert r.status_code == 503
     assert r.json()["checks"]["mongodb"]["message"].startswith("MongoDB indisponível")

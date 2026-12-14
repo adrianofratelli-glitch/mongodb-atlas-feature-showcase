@@ -26,6 +26,8 @@ import pytest
 from bson import Decimal128
 import json
 from datetime import datetime, timedelta, timezone
+
+from pymongo.errors import DuplicateKeyError, OperationFailure, PyMongoError
 from fastapi import HTTPException
 from pydantic import ValidationError
 
@@ -126,9 +128,9 @@ def test_stop_avanca_watermark_sem_contaminar_run_id(monkeypatch):
         return None
 
     colecao = Colecao()
-    monkeypatch.setattr(streaming, "ASP_ENABLED", True)
-    monkeypatch.setattr(streaming, "sdb", {streaming.COL_TX: colecao})
-    monkeypatch.setattr(streaming.asyncio, "sleep", sem_espera)
+    monkeypatch.setattr(streaming.config, "ASP_ENABLED", True)
+    monkeypatch.setattr(streaming.conexao, "sdb", {streaming.COL_TX: colecao})
+    monkeypatch.setattr(asyncio, "sleep", sem_espera)
     g = streaming.Generator()
     g.run_id = "run-da-demo"
     g.inserted = 10
@@ -232,11 +234,11 @@ def test_tracker_reconcilia_unicos_e_expoe_reentrega():
 
 def test_so_history_lost_invalida_resume_token():
     assert streaming._resume_token_invalido(
-        streaming.OperationFailure("histórico saiu do oplog", code=286)
+        OperationFailure("histórico saiu do oplog", code=286)
     )
-    assert not streaming._resume_token_invalido(streaming.PyMongoError("queda transitória"))
+    assert not streaming._resume_token_invalido(PyMongoError("queda transitória"))
     assert not streaming._resume_token_invalido(
-        streaming.OperationFailure("não primário", code=10107)
+        OperationFailure("não primário", code=10107)
     )
 
 
@@ -256,7 +258,7 @@ def test_checkpoint_change_stream_e_persistido_e_recarregado(monkeypatch):
             self.doc = None
 
     checkpoints = CheckpointsFake()
-    monkeypatch.setattr(streaming, "sdb", {streaming.COL_CHECKPOINTS: checkpoints})
+    monkeypatch.setattr(streaming.conexao, "sdb", {streaming.COL_CHECKPOINTS: checkpoints})
     worker = streaming.ChangeStreamWorker(particao=2, particoes=3)
     worker._load_checkpoint()
     assert worker.token == {"_data": "abc"}
@@ -267,7 +269,7 @@ def test_checkpoint_change_stream_e_persistido_e_recarregado(monkeypatch):
 
 class _CheckpointsComIdade:
     def __init__(self, idade_s):
-        quando = (streaming._now() - streaming.timedelta(seconds=idade_s)).replace(tzinfo=None)  # como o PyMongo devolve
+        quando = (streaming._now() - timedelta(seconds=idade_s)).replace(tzinfo=None)  # como o PyMongo devolve
         self.doc = {"_id": "change-stream-partition-0", "resume_token": {"_data": "velho"}, "updated_at": quando}
         self.apagados = 0
 
@@ -283,8 +285,8 @@ def test_checkpoint_velho_e_descartado_ao_subir(monkeypatch):
     """Token de horas atrás: o getMore varre o oplog do intervalo, estoura o socketTimeout
     e o worker nunca entrega um evento (medido no live de 2026-11-13). Abre do agora."""
     checkpoints = _CheckpointsComIdade(18 * 3600)
-    monkeypatch.setattr(streaming, "sdb", {streaming.COL_CHECKPOINTS: checkpoints})
-    monkeypatch.setattr(streaming, "CS_CHECKPOINT_MAX_S", 600)
+    monkeypatch.setattr(streaming.conexao, "sdb", {streaming.COL_CHECKPOINTS: checkpoints})
+    monkeypatch.setattr(streaming.config, "CS_CHECKPOINT_MAX_S", 600)
     worker = streaming.ChangeStreamWorker(particao=0, particoes=4)
     worker._load_checkpoint()
     assert worker.token is None
@@ -294,8 +296,8 @@ def test_checkpoint_velho_e_descartado_ao_subir(monkeypatch):
 
 def test_checkpoint_recente_continua_valendo(monkeypatch):
     checkpoints = _CheckpointsComIdade(30)
-    monkeypatch.setattr(streaming, "sdb", {streaming.COL_CHECKPOINTS: checkpoints})
-    monkeypatch.setattr(streaming, "CS_CHECKPOINT_MAX_S", 600)
+    monkeypatch.setattr(streaming.conexao, "sdb", {streaming.COL_CHECKPOINTS: checkpoints})
+    monkeypatch.setattr(streaming.config, "CS_CHECKPOINT_MAX_S", 600)
     worker = streaming.ChangeStreamWorker(particao=0, particoes=4)
     worker._load_checkpoint()
     assert worker.token == {"_data": "velho"}
@@ -305,8 +307,8 @@ def test_checkpoint_recente_continua_valendo(monkeypatch):
 
 def test_checkpoint_sem_data_ou_limite_zero_nao_e_descartado(monkeypatch):
     checkpoints = _CheckpointsComIdade(18 * 3600)
-    monkeypatch.setattr(streaming, "sdb", {streaming.COL_CHECKPOINTS: checkpoints})
-    monkeypatch.setattr(streaming, "CS_CHECKPOINT_MAX_S", 0)  # 0 desliga a regra
+    monkeypatch.setattr(streaming.conexao, "sdb", {streaming.COL_CHECKPOINTS: checkpoints})
+    monkeypatch.setattr(streaming.config, "CS_CHECKPOINT_MAX_S", 0)  # 0 desliga a regra
     worker = streaming.ChangeStreamWorker(particao=0, particoes=4)
     worker._load_checkpoint()
     assert worker.token == {"_data": "velho"}
@@ -424,8 +426,8 @@ class _CollectionFake:
 
 def test_dlq_preserva_item_quando_insert_falha_transitoriamente(monkeypatch):
     dlq = _CollectionFake([{"_id": 1, "fullDocument": {"endToEndId": "E1"}}])
-    tx = _CollectionFake(erro_insert=streaming.PyMongoError("eleição em andamento"))
-    monkeypatch.setattr(streaming, "sdb", {streaming.COL_DLQ: dlq, streaming.COL_TX: tx})
+    tx = _CollectionFake(erro_insert=PyMongoError("eleição em andamento"))
+    monkeypatch.setattr(streaming.conexao, "sdb", {streaming.COL_DLQ: dlq, streaming.COL_TX: tx})
 
     resultado = streaming._reprocessa_dlq(10)
 
@@ -436,9 +438,9 @@ def test_dlq_preserva_item_quando_insert_falha_transitoriamente(monkeypatch):
 
 def test_dlq_remove_item_quando_indice_confirma_duplicidade(monkeypatch):
     dlq = _CollectionFake([{"_id": 7, "fullDocument": {"endToEndId": "E7"}}])
-    tx = _CollectionFake(erro_insert=streaming.DuplicateKeyError("duplicado"))
+    tx = _CollectionFake(erro_insert=DuplicateKeyError("duplicado"))
     audit = _CollectionFake()
-    monkeypatch.setattr(streaming, "sdb", {
+    monkeypatch.setattr(streaming.conexao, "sdb", {
         streaming.COL_DLQ: dlq,
         streaming.COL_TX: tx,
         streaming.COL_DLQ_AUDIT: audit,
@@ -549,7 +551,7 @@ def test_write_ack_mede_o_tempo_ate_confirmacao_do_microbatch(monkeypatch):
             assert ordered is False
             return object()
 
-    monkeypatch.setattr(streaming, "sdb", {streaming.COL_TX: Colecao()})
+    monkeypatch.setattr(streaming.conexao, "sdb", {streaming.COL_TX: Colecao()})
     streaming.meter_write_ack.reset()
     g = streaming.Generator()
     g._insert_batch([{"ts": None}])
@@ -591,8 +593,8 @@ def _preflight_com_mongo_stub(monkeypatch):
         def estimated_document_count(self):
             return 0
 
-    monkeypatch.setattr(streaming, "sdb", {streaming.COL_TX: ColecaoFake()})
-    monkeypatch.setattr(streaming, "_cluster_info_sync",
+    monkeypatch.setattr(streaming.conexao, "sdb", {streaming.COL_TX: ColecaoFake()})
+    monkeypatch.setattr(streaming.diagnostico, "_cluster_info_sync",
                         lambda: {"tier": "M20", "autoscaling": {"ativo": True, "min": "M20",
                                                                 "max": "M30"}, "escalou": False})
     return asyncio.run(streaming.preflight_checks())
@@ -605,13 +607,13 @@ def test_fora_do_modo_ao_vivo_asp_e_kafka_nao_reprovam(monkeypatch):
     correto — pintá-los de vermelho faria o pré-voo parecer quebrado justamente
     quando está como deveria, e o operador tentaria consertar o que está bom.
     """
-    monkeypatch.setattr(streaming, "AO_VIVO", False)
+    monkeypatch.setattr(streaming.config, "AO_VIVO", False)
 
     def nao_consulte(*a, **k):
         raise AssertionError("não deve consultar ASP/Kafka fora do modo ao vivo")
 
-    monkeypatch.setattr(streaming, "_asp_reachable", nao_consulte)
-    monkeypatch.setattr(streaming, "_connector_status_sync", nao_consulte)
+    monkeypatch.setattr(streaming.asp, "_asp_reachable", nao_consulte)
+    monkeypatch.setattr(streaming.kafka, "_connector_status_sync", nao_consulte)
 
     checks = _preflight_com_mongo_stub(monkeypatch)
     assert checks["streaming_asp"]["ok"] is True
@@ -621,11 +623,11 @@ def test_fora_do_modo_ao_vivo_asp_e_kafka_nao_reprovam(monkeypatch):
 
 def test_no_modo_ao_vivo_asp_quebrado_volta_a_reprovar(monkeypatch):
     """No modo de gravação o diagnóstico precisa voltar a ser exigente."""
-    monkeypatch.setattr(streaming, "AO_VIVO", True)
-    monkeypatch.setattr(streaming, "_asp_reachable",
+    monkeypatch.setattr(streaming.config, "AO_VIVO", True)
+    monkeypatch.setattr(streaming.asp, "_asp_reachable",
                         lambda: (False, "processor pixJanelas5s=FAILED", "SP10"))
-    monkeypatch.setattr(streaming, "_asp_atraso_s", lambda: None)
-    monkeypatch.setattr(streaming, "_connector_status_sync",
+    monkeypatch.setattr(streaming.asp, "_asp_atraso_s", lambda: None)
+    monkeypatch.setattr(streaming.kafka, "_connector_status_sync",
                         lambda: {"estado": "FAILED", "detalhe": "task morta"})
 
     checks = _preflight_com_mongo_stub(monkeypatch)
@@ -651,7 +653,7 @@ def _cluster_atlas(monkeypatch, tier, minimo="M20", maximo="M30"):
     # dados=None invalida o cache de 60 s para o teste enxergar a resposta nova.
     streaming._cluster_cache.update(ts=0.0, dados=None)
     # settings é uma dataclass congelada: troca-se o objeto inteiro, não o campo.
-    monkeypatch.setattr(streaming, "settings", SimpleNamespace(
+    monkeypatch.setattr(streaming.config, "settings", SimpleNamespace(
         atlas_configured=True, atlas_project_id="p", atlas_cluster="c",
         atlas_public_key="k", atlas_private_key="s"))
     monkeypatch.setattr(requests, "get", lambda *a, **k: RespostaFake())
@@ -675,10 +677,10 @@ def test_cluster_acima_do_tier_de_entrada_e_sinalizado(monkeypatch):
 
 
 def test_preflight_aceita_m30_dentro_do_autoscaling(monkeypatch):
-    monkeypatch.setattr(streaming, "AO_VIVO", False)
+    monkeypatch.setattr(streaming.config, "AO_VIVO", False)
     _preflight_com_mongo_stub(monkeypatch)
     monkeypatch.setattr(
-        streaming,
+        streaming.diagnostico,
         "_cluster_info_sync",
         lambda: {"tier": "M30", "autoscaling": {"ativo": True, "min": "M20", "max": "M30"}, "escalou": True},
     )
@@ -705,7 +707,7 @@ def test_ensure_indexes_cobre_a_contagem_da_reconciliacao(monkeypatch):
             return iter([{"key": {"ts": 1}, "name": streaming.TTL_INDEX_NAME,
                           "expireAfterSeconds": streaming.TTL_SECONDS}])
 
-    monkeypatch.setattr(streaming, "sdb", {streaming.COL_TX: ColecaoFake()})
+    monkeypatch.setattr(streaming.conexao, "sdb", {streaming.COL_TX: ColecaoFake()})
     streaming._ensure_indexes()
 
     assert any(chave == "run_id" for chave, _ in criados), criados
@@ -731,7 +733,7 @@ def test_purge_reutiliza_cliente_ja_conectado_sem_nova_resolucao_srv(monkeypatch
             raise AssertionError("metadado defasado não pode decidir se a coleção ficou vazia")
 
     alvo = ColecaoFake()
-    monkeypatch.setattr(streaming, "sdb", {"transacoes": alvo})
+    monkeypatch.setattr(streaming.conexao, "sdb", {"transacoes": alvo})
 
     removidos, restantes = streaming._purge("transacoes")
 
@@ -755,7 +757,7 @@ def test_purge_confirma_vazio_com_contagem_exata_e_nao_com_estimativa(monkeypatc
         def estimated_document_count(self):
             return 2_000        # o metadado que ainda não atualizou
 
-    monkeypatch.setattr(streaming, "sdb", {"transacoes": ColecaoDefasada()})
+    monkeypatch.setattr(streaming.conexao, "sdb", {"transacoes": ColecaoDefasada()})
 
     removidos, restantes = streaming._purge("transacoes")
 
@@ -769,7 +771,7 @@ def test_diagnostico_de_entrega_atribui_o_limite_a_rede_quando_o_ack_domina(monk
     Sem isto, apresentar por VPN mostra "medido 64 · alvo 2.000" e a plateia lê
     capacidade do Atlas onde o gargalo é o round-trip do notebook.
     """
-    monkeypatch.setattr(streaming, "generator",
+    monkeypatch.setattr(streaming.gerador, "generator",
                         type("G", (), {"running": True, "tps_alvo": 2_000})())
 
     lento = streaming._diagnostico_entrega(64.0, {"p50": 366.0})
@@ -782,7 +784,7 @@ def test_diagnostico_de_entrega_atribui_o_limite_a_rede_quando_o_ack_domina(monk
     no_alvo = streaming._diagnostico_entrega(1_900.0, {"p50": 3.0})
     assert no_alvo["estado"] == "no_alvo"
 
-    monkeypatch.setattr(streaming, "generator",
+    monkeypatch.setattr(streaming.gerador, "generator",
                         type("G", (), {"running": False, "tps_alvo": 0})())
     assert streaming._diagnostico_entrega(0.0, {"p50": None})["estado"] == "sem_execucao"
 
@@ -798,10 +800,10 @@ def test_preflight_reprova_indice_de_reconciliacao_ausente_ou_ttl_divergente(mon
         def estimated_document_count(self):
             return 0
 
-    monkeypatch.setattr(streaming, "sdb", {streaming.COL_TX: ColecaoFake()})
-    monkeypatch.setattr(streaming, "AO_VIVO", False)
+    monkeypatch.setattr(streaming.conexao, "sdb", {streaming.COL_TX: ColecaoFake()})
+    monkeypatch.setattr(streaming.config, "AO_VIVO", False)
     monkeypatch.setattr(
-        streaming,
+        streaming.diagnostico,
         "_cluster_info_sync",
         lambda: {"tier": "M20", "autoscaling": None, "escalou": False},
     )
@@ -840,8 +842,8 @@ def test_asp_reachable_nao_aceita_outro_processor_started(monkeypatch):
         def close(self):
             pass
 
-    monkeypatch.setattr(streaming, "ASP_ENABLED", True)
-    monkeypatch.setattr(streaming, "ASP_CONNECTION_STRING", "mongodb://spi")
+    monkeypatch.setattr(streaming.config, "ASP_ENABLED", True)
+    monkeypatch.setattr(streaming.config, "ASP_CONNECTION_STRING", "mongodb://spi")
     monkeypatch.setattr("pymongo.MongoClient", lambda *_args, **_kwargs: ClientFake())
 
     ok, detalhe, tier = streaming._asp_reachable()
@@ -878,8 +880,8 @@ def test_asp_runtime_stats_expoe_checkpoint_lag_e_estado(monkeypatch):
         def close(self):
             pass
 
-    monkeypatch.setattr(streaming, "ASP_ENABLED", True)
-    monkeypatch.setattr(streaming, "ASP_CONNECTION_STRING", "mongodb://spi")
+    monkeypatch.setattr(streaming.config, "ASP_ENABLED", True)
+    monkeypatch.setattr(streaming.config, "ASP_CONNECTION_STRING", "mongodb://spi")
     monkeypatch.setattr("pymongo.MongoClient", lambda *_args, **_kwargs: ClientFake())
 
     stats = streaming._asp_runtime_stats()
@@ -913,8 +915,8 @@ def test_asp_stop_espera_estado_terminal(monkeypatch):
         def close(self):
             pass
 
-    monkeypatch.setattr(streaming, "ASP_ENABLED", True)
-    monkeypatch.setattr(streaming, "ASP_CONNECTION_STRING", "mongodb://spi")
+    monkeypatch.setattr(streaming.config, "ASP_ENABLED", True)
+    monkeypatch.setattr(streaming.config, "ASP_CONNECTION_STRING", "mongodb://spi")
     monkeypatch.setattr("pymongo.MongoClient", lambda *_args, **_kwargs: ClientFake())
 
     assert streaming._asp_stop_wait(timeout_s=1)
@@ -922,7 +924,7 @@ def test_asp_stop_espera_estado_terminal(monkeypatch):
 
 def test_janelas_asp_filtram_duas_horas_e_ordenam(monkeypatch):
     windows = _CollectionFake([{"window_end": streaming._now()}])
-    monkeypatch.setattr(streaming, "sdb", {streaming.COL_WINDOWS: windows})
+    monkeypatch.setattr(streaming.conexao, "sdb", {streaming.COL_WINDOWS: windows})
 
     resultado = asyncio.run(streaming.asp_janelas(limit=30))
 
@@ -954,7 +956,7 @@ def _sdb_reconciliacao(monkeypatch, *, fonte_centavos=30_000, asp_volume=200.0,
     docs = docs if docs is not None else [
         {"endToEndId": e, "valor": Decimal128("100.00")} for e in ("E1", "E2", "E3")
     ]
-    monkeypatch.setattr(streaming, "sdb", {
+    monkeypatch.setattr(streaming.conexao, "sdb", {
         streaming.COL_TX: CountCollection(
             count=3,
             aggregate_result=[{
@@ -982,8 +984,8 @@ def test_reconciliacao_fecha_quando_todos_os_caminhos_contabilizam(monkeypatch):
             tracker.record(channel, "run-ok", e2e, Decimal128("100.00"))
 
     generator = type("GeneratorFake", (), {"running": False, "run_id": "run-ok"})()
-    monkeypatch.setattr(streaming, "generator", generator)
-    monkeypatch.setattr(streaming, "run_tracker", tracker)
+    monkeypatch.setattr(streaming.gerador, "generator", generator)
+    monkeypatch.setattr(streaming.rastreio, "run_tracker", tracker)
     _sdb_reconciliacao(monkeypatch)
 
     result = streaming._reconcile_run("run-ok")
@@ -1008,9 +1010,9 @@ def test_reconciliacao_acusa_valor_divergente_com_contagem_igual(monkeypatch):
         for e2e in ("E1", "E2", "E3"):
             tracker.record(channel, "run-x", e2e, Decimal128("99.00"))
 
-    monkeypatch.setattr(streaming, "generator",
+    monkeypatch.setattr(streaming.gerador, "generator",
                         type("G", (), {"running": False, "run_id": "run-x"})())
-    monkeypatch.setattr(streaming, "run_tracker", tracker)
+    monkeypatch.setattr(streaming.rastreio, "run_tracker", tracker)
     _sdb_reconciliacao(monkeypatch)
 
     result = streaming._reconcile_run("run-x")
@@ -1032,9 +1034,9 @@ def test_reconciliacao_acusa_documento_trocado_pelo_digest(monkeypatch):
     for e2e in ("E1", "E2", "E9"):
         tracker.record("kafka", "run-y", e2e, Decimal128("100.00"))
 
-    monkeypatch.setattr(streaming, "generator",
+    monkeypatch.setattr(streaming.gerador, "generator",
                         type("G", (), {"running": False, "run_id": "run-y"})())
-    monkeypatch.setattr(streaming, "run_tracker", tracker)
+    monkeypatch.setattr(streaming.rastreio, "run_tracker", tracker)
     _sdb_reconciliacao(monkeypatch)
 
     result = streaming._reconcile_run("run-y")
@@ -1058,9 +1060,9 @@ def test_reconciliacao_acusa_mutacoes_compensatorias_pelo_digest_de_conteudo(mon
     for e2e, valor in (("E1", "99.00"), ("E2", "101.00"), ("E3", "100.00")):
         tracker.record("kafka", "run-c", e2e, Decimal128(valor))
 
-    monkeypatch.setattr(streaming, "generator",
+    monkeypatch.setattr(streaming.gerador, "generator",
                         type("G", (), {"running": False, "run_id": "run-c"})())
-    monkeypatch.setattr(streaming, "run_tracker", tracker)
+    monkeypatch.setattr(streaming.rastreio, "run_tracker", tracker)
     streaming._digest_fonte_cache.clear()
     _sdb_reconciliacao(monkeypatch)
 
@@ -1139,7 +1141,7 @@ def test_digest_agregado_independe_da_ordem_de_chegada():
 
 def test_digest_da_fonte_aguarda_fim_da_execucao(monkeypatch):
     """Com o gerador ativo a fonte ainda muda: não se lê documento por documento."""
-    monkeypatch.setattr(streaming, "generator",
+    monkeypatch.setattr(streaming.gerador, "generator",
                         type("G", (), {"running": True, "run_id": "run-v"})())
     streaming._digest_fonte_cache.clear()
     _sdb_reconciliacao(monkeypatch)
@@ -1229,7 +1231,7 @@ def test_ingestao_servidor_usa_delta_e_nao_o_acumulado_do_boot(monkeypatch):
         {"ops": 1000, "latency_us": 50_000_000, "hist": [(512, 900), (3072, 100)]},
         {"ops": 1100, "latency_us": 52_000_000, "hist": [(512, 900), (3072, 200)]},
     ])
-    monkeypatch.setattr(streaming, "_oplatencies_writes", lambda: next(leituras))
+    monkeypatch.setattr(streaming.metricas, "_oplatencies_writes", lambda: next(leituras))
 
     ing = streaming.IngestaoServidor()
     ing.marcar_inicio()
@@ -1242,13 +1244,13 @@ def test_ingestao_servidor_usa_delta_e_nao_o_acumulado_do_boot(monkeypatch):
 
 
 def test_ingestao_servidor_sem_baseline_nao_reporta_numero(monkeypatch):
-    monkeypatch.setattr(streaming, "_oplatencies_writes",
+    monkeypatch.setattr(streaming.metricas, "_oplatencies_writes",
                         lambda: {"ops": 5, "latency_us": 10, "hist": []})
     assert streaming.IngestaoServidor().medir()["disponivel"] is False
 
 
 def test_ingestao_servidor_degrada_quando_serverstatus_nao_e_permitido(monkeypatch):
-    monkeypatch.setattr(streaming, "_oplatencies_writes", lambda: None)
+    monkeypatch.setattr(streaming.metricas, "_oplatencies_writes", lambda: None)
     r = streaming.IngestaoServidor().medir()
     assert r["disponivel"] is False and "serverStatus" in r["motivo"]
 
@@ -1290,7 +1292,7 @@ def test_insert_um_grava_uma_transacao_e_mede_o_ack(monkeypatch):
             self.docs.append(doc)
 
     colecao = ColecaoAsync()
-    monkeypatch.setattr(streaming, "acol_tx", lambda: colecao)
+    monkeypatch.setattr(streaming.conexao, "acol_tx", lambda: colecao)
     streaming.meter_write_ack.reset()
 
     g = streaming.Generator()
@@ -1309,8 +1311,8 @@ def test_insert_um_grava_uma_transacao_e_mede_o_ack(monkeypatch):
 def test_failover_exige_carga_em_andamento(monkeypatch):
     """Uma eleição sem carga rodando não demonstra retomada de nada."""
     # `settings` é um dataclass congelado: troca-se o objeto inteiro.
-    monkeypatch.setattr(streaming, "settings", SimpleNamespace(atlas_configured=True))
-    monkeypatch.setattr(streaming, "generator",
+    monkeypatch.setattr(streaming.config, "settings", SimpleNamespace(atlas_configured=True))
+    monkeypatch.setattr(streaming.gerador, "generator",
                         type("G", (), {"running": False, "run_id": None})())
 
     with pytest.raises(HTTPException) as erro:
@@ -1320,7 +1322,7 @@ def test_failover_exige_carga_em_andamento(monkeypatch):
 
 
 def test_failover_exige_credenciais_do_atlas(monkeypatch):
-    monkeypatch.setattr(streaming, "settings", SimpleNamespace(atlas_configured=False))
+    monkeypatch.setattr(streaming.config, "settings", SimpleNamespace(atlas_configured=False))
 
     with pytest.raises(HTTPException) as erro:
         asyncio.run(streaming.falha_failover())
@@ -1363,8 +1365,8 @@ def test_evento_fora_do_contrato_perde_o_campo_obrigatorio(monkeypatch):
             self.docs.append(doc)
 
     colecao = ColecaoAsync()
-    monkeypatch.setattr(streaming, "acol_tx", lambda: colecao)
-    monkeypatch.setattr(streaming, "generator",
+    monkeypatch.setattr(streaming.conexao, "acol_tx", lambda: colecao)
+    monkeypatch.setattr(streaming.gerador, "generator",
                         type("G", (), {"run_id": "run-c"})())
 
     resposta = asyncio.run(streaming.falha_schema_incompativel())
@@ -1426,13 +1428,13 @@ def test_serie_resumo_sem_ponto_na_janela_devolve_none():
 
 def _folga_com(monkeypatch, medicoes, generator_fake):
     # settings é dataclass congelada: troca-se o objeto, não o campo.
-    monkeypatch.setattr(streaming, "settings",
+    monkeypatch.setattr(streaming.config, "settings",
                         SimpleNamespace(atlas_configured=True, atlas_project_id="p",
                                         atlas_public_key="k", atlas_private_key="s",
                                         atlas_cluster="demo"))
-    monkeypatch.setattr(streaming, "_folga_cache", {"ts": 0.0, "dados": None})
-    monkeypatch.setattr(streaming, "_cluster_info_sync", lambda: {"tier": "M20"})
-    monkeypatch.setattr(streaming, "generator", generator_fake)
+    monkeypatch.setattr(streaming.diagnostico, "_folga_cache", {"ts": 0.0, "dados": None})
+    monkeypatch.setattr(streaming.diagnostico, "_cluster_info_sync", lambda: {"tier": "M20"})
+    monkeypatch.setattr(streaming.gerador, "generator", generator_fake)
 
     def atlas_get(caminho, params=None):
         if caminho == "/processes":
@@ -1440,7 +1442,7 @@ def _folga_com(monkeypatch, medicoes, generator_fake):
                                  "userAlias": "cliente-shard-00-01.mongodb.net"}]}
         return {"measurements": medicoes}
 
-    monkeypatch.setattr(streaming, "_atlas_get", atlas_get)
+    monkeypatch.setattr(streaming.diagnostico, "_atlas_get", atlas_get)
     return streaming._folga_cluster_sync()
 
 
@@ -1503,8 +1505,8 @@ def test_folga_nunca_expoe_o_hostname_do_cluster(monkeypatch):
 
 
 def test_folga_degrada_sem_admin_api(monkeypatch):
-    monkeypatch.setattr(streaming, "settings", SimpleNamespace(atlas_configured=False))
-    monkeypatch.setattr(streaming, "_folga_cache", {"ts": 0.0, "dados": None})
+    monkeypatch.setattr(streaming.config, "settings", SimpleNamespace(atlas_configured=False))
+    monkeypatch.setattr(streaming.diagnostico, "_folga_cache", {"ts": 0.0, "dados": None})
 
     assert streaming._folga_cluster_sync()["estado"] == "nao_configurado"
 
@@ -1590,7 +1592,7 @@ def test_parar_no_meio_do_insert_nao_perde_a_contagem(monkeypatch):
             self.docs.append(doc)
 
     colecao = ColecaoLenta()
-    monkeypatch.setattr(streaming, "acol_tx", lambda: colecao)
+    monkeypatch.setattr(streaming.conexao, "acol_tx", lambda: colecao)
     streaming.meter_write_ack.reset()
 
     async def cenario():
@@ -1617,7 +1619,7 @@ def test_erro_de_escrita_individual_conta_uma_vez(monkeypatch):
         async def insert_one(self, doc):
             raise AutoReconnect("eleição")
 
-    monkeypatch.setattr(streaming, "acol_tx", lambda: ColecaoQueFalha())
+    monkeypatch.setattr(streaming.conexao, "acol_tx", lambda: ColecaoQueFalha())
     g = streaming.Generator()
     g._start_mono = time.monotonic()
 
@@ -1634,8 +1636,8 @@ def test_parar_nao_trava_com_escrita_que_nunca_termina(monkeypatch, caplog):
         async def insert_one(self, doc):
             await asyncio.Event().wait()     # nunca responde
 
-    monkeypatch.setattr(streaming, "acol_tx", lambda: ColecaoTravada())
-    monkeypatch.setattr(streaming, "STOP_ESPERA_S", 0.1)
+    monkeypatch.setattr(streaming.conexao, "acol_tx", lambda: ColecaoTravada())
+    monkeypatch.setattr(streaming.config, "STOP_ESPERA_S", 0.1)
 
     async def cenario():
         g = streaming.Generator()
@@ -1675,7 +1677,7 @@ def test_erro_de_escrita_sem_ninguem_aguardando_e_consumido(monkeypatch):
             await asyncio.sleep(0.02)
             raise AutoReconnect("eleição")
 
-    monkeypatch.setattr(streaming, "acol_tx", lambda: ColecaoQueFalhaDepois())
+    monkeypatch.setattr(streaming.conexao, "acol_tx", lambda: ColecaoQueFalhaDepois())
     avisos = []
 
     async def cenario():

@@ -30,7 +30,7 @@
 
 **Nota importante:** o `$group` inicial de `/aggregations/lookup` **não tem índice cobrindo** a chave de agrupamento (`produto_id`) sobre a coleção inteira — em `--full` (1M avaliações) isso é um COLLSCAN completo. Por isso o endpoint cacheia o resultado por `limit` durante 45s (`LOOKUP_CACHE_TTL_S` em `backend/routers/aggregations.py:18`), para refresh de tela na demo não repetir o scan.
 
-### `pix.transacoes` — criados em `backend/routers/streaming.py:851-890` (função `_ensure_indexes()`)
+### `pix.transacoes` — criados em `streaming/conexao.py:52-90` (função `_ensure_indexes()`)
 
 | Nome | Campos | Tipo | Por que existe |
 |---|---|---|---|
@@ -250,7 +250,7 @@ Sem aggregation pipeline — transações ACID multi-documento via `session.with
 
 ---
 
-## Módulo Streaming — `backend/routers/streaming.py` (o maior do projeto)
+## Módulo Streaming — `backend/routers/streaming/` (pacote; o maior módulo do projeto)
 
 Todas sobre `pix.*` (`sdb` = handle do database, `STREAMING_DB`, padrão `pix`).
 

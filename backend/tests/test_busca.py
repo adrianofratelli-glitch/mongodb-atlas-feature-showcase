@@ -188,8 +188,8 @@ def test_preflight_indice_ausente_nao_reprova(monkeypatch, colecao):
 
     monkeypatch.setattr(main, "readiness", lambda: (True, "MongoDB conectado"))
     monkeypatch.setattr(main, "db", FakeDb())
-    monkeypatch.setattr(main.streaming, "preflight_checks", _vazio)
-    monkeypatch.setattr(main.streaming, "preflight_atlas_admin", lambda: {"ok": True, "message": "ok"})
+    monkeypatch.setattr(main.streaming.diagnostico, "preflight_checks", _vazio)
+    monkeypatch.setattr(main.streaming.atlas_admin, "preflight_atlas_admin", lambda: {"ok": True, "message": "ok"})
     r = TestClient(main.app).get("/preflight")
     assert r.status_code == 200
     assert r.json()["checks"]["busca_indice"]["ok"] is False
