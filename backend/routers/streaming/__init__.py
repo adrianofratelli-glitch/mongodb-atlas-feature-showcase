@@ -73,7 +73,7 @@ _DONO = {
     ), "metricas"),
     **dict.fromkeys((
         "_EXT_NUM", "_canonico", "_digest_de", "_ms_de_data", "_num_canonico", "_valor_json", "centavos_de",
-        "digest_agregado", "digest_documento",
+        "digest_agregado", "digest_documento", "_PREFIXO_NAO_TEXTUAL", "chave_e2e",
     ), "digest"),
     **dict.fromkeys((
         "RunTracker", "run_tracker",
@@ -89,8 +89,8 @@ _DONO = {
         "leitura", "oplog", "perfil_valores", "preflight_checks", "rede", "sonda_leitura",
     ), "diagnostico"),
     **dict.fromkeys((
-        "DROP_ACIMA_DE", "_asp_command", "_asp_stop_wait", "_drop_and_recreate", "_purge", "_resto_exato",
-        "reset",
+        "DROP_ACIMA_DE", "_asp_command", "_asp_stop_wait", "_drop_and_recreate", "_purge", "_reset",
+        "_reset_lock", "_resto_exato", "reset",
     ), "limpeza"),
     **dict.fromkeys((
         "CHANGE_STREAM_HISTORY_LOST_CODES", "ChangeStreamCluster", "ChangeStreamWorker",

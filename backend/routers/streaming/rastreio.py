@@ -42,9 +42,11 @@ class RunTracker:
         valor: Any = None,
         doc: dict[str, Any] | None = None,
     ) -> None:
-        if not run_id or not end_to_end_id:
+        chave = digest.chave_e2e(end_to_end_id)
+        if not run_id or not chave:
             return
         conteudo = doc if doc is not None else {"endToEndId": end_to_end_id, "valor": valor}
+        end_to_end_id = chave
         with self._lock:
             by_channel = self._ids.setdefault(run_id, {})
             ids = by_channel.setdefault(channel, {})

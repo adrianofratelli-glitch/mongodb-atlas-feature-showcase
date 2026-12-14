@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import time
 from datetime import datetime, timezone
 from typing import Any
@@ -12,6 +13,8 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from . import comum, config, digest, metricas, rastreio
+
+logger = logging.getLogger("showcase.streaming")
 
 router = APIRouter()
 
@@ -93,7 +96,13 @@ class KafkaConsumer:
         )
         try:
             await consumer.start()
+        except asyncio.CancelledError:
+            # Reinício chegou no meio do start (duplo clique em "Reiniciar"): sem
+            # o stop, a conexão vazava ("Unclosed AIOKafkaConsumer").
+            await consumer.stop()
+            raise
         except Exception as exc:  # noqa: BLE001 - broker fora do ar é estado esperado da demo
+            await consumer.stop()
             self.estado = "nao_configurado"
             self.detalhe = f"broker {config.KAFKA_BROKERS} inacessível: {type(exc).__name__}"
             metricas.hub_kafka.publish({"type": "status", "estado": self.estado, "detalhe": self.detalhe})
@@ -108,39 +117,45 @@ class KafkaConsumer:
                     doc = json.loads(msg.value)
                 except (ValueError, TypeError):
                     continue
-                ts = _parse_ts(doc.get("ts"))
-                latency_ms = round((comum._now() - ts).total_seconds() * 1000, 1) if ts else None
-                self.messages += 1
-                self.last_offset = msg.offset
-                # O connector publica JSON: `valor` chega como número ou como
-                # `{"$numberDecimal": "..."}`, dependendo do modo de saída.
-                rastreio.run_tracker.record(
-                    "kafka", doc.get("run_id"), doc.get("endToEndId"), digest._valor_json(doc.get("valor")),
-                    doc=doc,
-                )
-                metricas.meter_kafka.record(latency_ms)      # percentis sobre 100% das mensagens
+                try:
+                    ts = _parse_ts(doc.get("ts"))
+                    latency_ms = round((comum._now() - ts).total_seconds() * 1000, 1) if ts else None
+                    self.messages += 1
+                    self.last_offset = msg.offset
+                    # O connector publica JSON: `valor` chega como número ou como
+                    # `{"$numberDecimal": "..."}`, dependendo do modo de saída.
+                    rastreio.run_tracker.record(
+                        "kafka", doc.get("run_id"), doc.get("endToEndId"), digest._valor_json(doc.get("valor")),
+                        doc=doc,
+                    )
+                    metricas.meter_kafka.record(latency_ms)      # percentis sobre 100% das mensagens
 
-                agora = time.monotonic()
-                if agora - self._ultimo_feed >= config.FEED_INTERVALO_S:
-                    self._ultimo_feed = agora
-                    metricas.hub_kafka.publish({
-                        "type": "mensagem",
-                        "endToEndId": doc.get("endToEndId"),
-                        "run_id": doc.get("run_id"),
-                        "uf": doc.get("uf"),
-                        "tipo": doc.get("tipo"),
-                        "partition": msg.partition,
-                        "offset": msg.offset,
-                        "latency_ms": latency_ms,
-                    })
-                if agora - self._ultima_metrica >= config.METRICAS_INTERVALO_S:
-                    self._ultima_metrica = agora
-                    metricas.hub_kafka.publish({
-                        "type": "metricas",
-                        "mensagens": self.messages,
-                        "offset_atual": self.last_offset,
-                        **metricas.meter_kafka.snapshot(),
-                    })
+                    agora = time.monotonic()
+                    if agora - self._ultimo_feed >= config.FEED_INTERVALO_S:
+                        self._ultimo_feed = agora
+                        metricas.hub_kafka.publish({
+                            "type": "mensagem",
+                            "endToEndId": doc.get("endToEndId"),
+                            "run_id": doc.get("run_id"),
+                            "uf": doc.get("uf"),
+                            "tipo": doc.get("tipo"),
+                            "partition": msg.partition,
+                            "offset": msg.offset,
+                            "latency_ms": latency_ms,
+                        })
+                    if agora - self._ultima_metrica >= config.METRICAS_INTERVALO_S:
+                        self._ultima_metrica = agora
+                        metricas.hub_kafka.publish({
+                            "type": "metricas",
+                            "mensagens": self.messages,
+                            "offset_atual": self.last_offset,
+                            **metricas.meter_kafka.snapshot(),
+                        })
+                except Exception:  # noqa: BLE001
+                    # Uma mensagem que não se processa (ex.: id inesperado) é registrada
+                    # e pulada; antes ela matava o consumidor e a coluna Kafka ficava
+                    # parada pelo resto da demo.
+                    logger.exception("Mensagem Kafka ignorada no offset %s", getattr(msg, "offset", None))
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001

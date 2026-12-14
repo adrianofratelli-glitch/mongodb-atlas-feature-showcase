@@ -1723,3 +1723,258 @@ def test_task_em_voo_que_falha_sem_ninguem_aguardando_nao_gera_aviso():
 
     asyncio.run(cenario())
     assert not avisos
+
+
+def test_worker_individual_sobrevive_a_erro_fora_do_pymongo(monkeypatch):
+    """Na eleição real o driver assíncrono deixou escapar erro que não é PyMongoError: o worker não pode morrer."""
+    chamadas = {"n": 0}
+
+    class ColecaoInstavel:
+        async def insert_one(self, doc):
+            chamadas["n"] += 1
+            if chamadas["n"] <= 3:
+                raise TimeoutError("The read operation timed out")
+            await asyncio.sleep(0)
+
+    monkeypatch.setattr(streaming.conexao, "acol_tx", lambda: ColecaoInstavel())
+
+    async def cenario():
+        g = streaming.Generator()
+        g._start_mono = time.monotonic()
+        g.run_id = "run-instavel"
+        g.workers_ativos = 3
+        g.tps_alvo = 300
+        g.task = asyncio.create_task(g._run_individual())
+        await asyncio.sleep(0.15)
+        vivo = g.running
+        await g.stop()
+        return g, vivo
+
+    g, vivo = asyncio.run(cenario())
+    assert vivo, "um erro de escrita derrubou a execução inteira"
+    assert g.write_errors == 3
+    assert g.inserted > 0
+
+
+def test_execucao_que_termina_com_erro_nao_deixa_worker_orfao(monkeypatch):
+    """Se um worker morrer mesmo assim, os outros param junto: nada grava fora do controle do Parar."""
+    gravados = {"n": 0}
+
+    class Colecao:
+        async def insert_one(self, doc):
+            gravados["n"] += 1
+            await asyncio.sleep(0)
+
+    monkeypatch.setattr(streaming.conexao, "acol_tx", lambda: Colecao())
+
+    async def cenario():
+        g = streaming.Generator()
+        g._start_mono = time.monotonic()
+        g.run_id = "run-orfao"
+        g.workers_ativos = 3
+        g.tps_alvo = 300
+        original = g._worker_individual
+        criados = {"n": 0}
+
+        async def worker(intervalo):
+            criados["n"] += 1
+            if criados["n"] == 1:
+                await asyncio.sleep(0.02)
+                raise RuntimeError("bug inesperado no worker")
+            await original(intervalo)
+
+        g._worker_individual = worker
+        g.task = asyncio.create_task(g._run_individual())
+        await asyncio.sleep(0.1)
+        antes = gravados["n"]
+        await asyncio.sleep(0.1)
+        return g, antes, gravados["n"]
+
+    g, antes, depois = asyncio.run(cenario())
+    assert g.task.done()
+    assert depois == antes, "workers órfãos continuaram gravando depois que a execução terminou"
+
+
+def test_tracker_com_endtoendid_nao_textual_nao_quebra_o_digest():
+    """O lote de 1.000 inválidos grava `endToEndId` numérico; misturado a texto, o sort quebrava a reconciliação (500)."""
+    from bson.int64 import Int64
+
+    com_invalido, so_validos = streaming.RunTracker(), streaming.RunTracker()
+    for t in (com_invalido, so_validos):
+        for e2e in ("E1", "E2"):
+            t.record("kafka", "r", e2e, Decimal128("1.00"))
+    com_invalido.record("kafka", "r", Int64(7), "nao-numerico")
+
+    snap = com_invalido.snapshot("r")["kafka"]
+    assert snap["unicos"] == 3
+    # o inválido entra no digest pela chave canônica, a mesma da fonte: muda o resultado
+    assert snap["digest"] != so_validos.snapshot("r")["kafka"]["digest"]
+
+
+def test_digest_da_fonte_indisponivel_na_eleicao_nao_vira_500(monkeypatch):
+    """Na eleição de primary a leitura documento a documento estoura o socket; a conferência segue sem o digest."""
+    from pymongo.errors import NetworkTimeout
+
+    monkeypatch.setattr(streaming.gerador, "generator",
+                        type("G", (), {"running": False, "run_id": "run-v"})())
+    streaming._digest_fonte_cache.clear()
+    _sdb_reconciliacao(monkeypatch)
+
+    def estoura(_run_id):
+        raise NetworkTimeout("The read operation timed out")
+
+    monkeypatch.setattr(streaming.conferencia, "_digest_da_fonte", estoura)
+    fonte = streaming._fonte_conferivel("run-v")
+    assert fonte["digest"] is None
+    assert fonte["digest_estado"] == "indisponivel"
+    assert "run-v" not in streaming._digest_fonte_cache
+
+
+def test_reconciliacao_com_atlas_instavel_responde_503(monkeypatch):
+    from fastapi import HTTPException
+    from pymongo.errors import AutoReconnect
+
+    monkeypatch.setattr(streaming.gerador, "generator",
+                        type("G", (), {"running": False, "run_id": "run-v"})())
+
+    def cai(_run_id):
+        raise AutoReconnect("primary mudou")
+
+    monkeypatch.setattr(streaming.conferencia, "_reconcile_run", cai)
+    with pytest.raises(HTTPException) as erro:
+        asyncio.run(streaming.reconciliacao(run_id=None))
+    assert erro.value.status_code == 503
+
+
+def test_reiniciar_consumidor_kafka_duas_vezes_nao_vaza_conexao(monkeypatch):
+    """Duplo clique em "Reiniciar consumidor": o 2º cancela o 1º no meio do start, e o consumer ficava sem stop()."""
+    import sys
+    import types
+
+    abertos = []
+
+    class ConsumerFake:
+        def __init__(self, *a, **k):
+            self.parado = False
+            abertos.append(self)
+
+        async def start(self):
+            await asyncio.sleep(0.05)
+
+        async def stop(self):
+            self.parado = True
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            await asyncio.Event().wait()
+
+    monkeypatch.setitem(sys.modules, "aiokafka", types.SimpleNamespace(AIOKafkaConsumer=ConsumerFake))
+
+    async def cenario():
+        c = streaming.KafkaConsumer()
+        c.ensure_started()
+        await asyncio.sleep(0)
+        await asyncio.gather(c.restart(), c.restart())
+        await asyncio.sleep(0.1)
+        vivos = [t for t in (c.task,) if t and not t.done()]
+        c.task.cancel()
+        await asyncio.gather(c.task, return_exceptions=True)
+        return vivos
+
+    vivos = asyncio.run(cenario())
+    assert len(vivos) == 1
+    assert all(x.parado for x in abertos), f"{sum(not x.parado for x in abertos)} consumer(s) sem stop()"
+
+
+def test_dois_resets_simultaneos_rodam_em_fila(monkeypatch):
+    """Duplo clique no Play: dois /reset disputavam o stop do processor e um voltava 409 ("Play cancelado")."""
+    em_curso = {"n": 0, "max": 0}
+
+    async def corpo(finalizar=False):
+        em_curso["n"] += 1
+        em_curso["max"] = max(em_curso["max"], em_curso["n"])
+        await asyncio.sleep(0.05)
+        em_curso["n"] -= 1
+        return {"reset": True}
+
+    monkeypatch.setattr(streaming.limpeza, "_reset", corpo)
+
+    async def cenario():
+        return await asyncio.gather(streaming.reset(), streaming.reset())
+
+    respostas = asyncio.run(cenario())
+    assert all(r["reset"] for r in respostas)
+    assert em_curso["max"] == 1
+
+
+def test_tracker_aceita_endtoendid_em_json_estendido_do_connector():
+    """Kafka entrega o id numérico como {"$numberLong": ...}: virava chave de dict e matava o consumidor."""
+    from bson.int64 import Int64
+
+    t = streaming.RunTracker()
+    t.record("kafka", "r", {"$numberLong": "7"}, "x")
+    t.record("change_streams", "r", Int64(7), "x")
+    t.record("kafka", "r", {"$numberLong": "7"}, "x")   # reentrega do mesmo inválido
+    snap = t.snapshot("r")
+    assert snap["kafka"]["unicos"] == 1 and snap["kafka"]["duplicados"] == 1
+    assert snap["change_streams"]["unicos"] == 1
+    assert streaming.chave_e2e(Int64(7)) == streaming.chave_e2e({"$numberLong": "7"}) != "7"
+
+
+def test_consumidor_kafka_sobrevive_a_mensagem_que_falha(monkeypatch):
+    """Uma mensagem envenenada não pode derrubar a coluna Kafka pelo resto da demo."""
+    import json as _json
+    import sys
+    import types
+
+    msgs = [
+        types.SimpleNamespace(value=_json.dumps({"run_id": "r", "endToEndId": "E1", "valor": 1}), offset=1, partition=0),
+        types.SimpleNamespace(value=_json.dumps({"run_id": "r", "endToEndId": "E2", "valor": 2}), offset=2, partition=0),
+    ]
+
+    class ConsumerFake:
+        def __init__(self, *a, **k):
+            self._it = iter(msgs)
+
+        async def start(self):
+            pass
+
+        async def stop(self):
+            pass
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            try:
+                return next(self._it)
+            except StopIteration:
+                await asyncio.Event().wait()
+
+    monkeypatch.setitem(sys.modules, "aiokafka", types.SimpleNamespace(AIOKafkaConsumer=ConsumerFake))
+    tracker = streaming.RunTracker()
+    original = tracker.record
+    chamadas = {"n": 0}
+
+    def record(*a, **k):
+        chamadas["n"] += 1
+        if chamadas["n"] == 1:
+            raise TypeError("mensagem envenenada")
+        return original(*a, **k)
+
+    tracker.record = record
+    monkeypatch.setattr(streaming.rastreio, "run_tracker", tracker)
+
+    async def cenario():
+        c = streaming.KafkaConsumer()
+        c.ensure_started()
+        await asyncio.sleep(0.05)
+        estado = c.estado
+        c.task.cancel()
+        await asyncio.gather(c.task, return_exceptions=True)
+        return estado
+
+    assert asyncio.run(cenario()) == "consumindo"
+    assert tracker.snapshot("r")["kafka"]["unicos"] == 1

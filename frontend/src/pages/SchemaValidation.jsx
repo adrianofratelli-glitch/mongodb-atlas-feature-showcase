@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useRef } from 'react'
 import { Light as SyntaxHighlighter } from 'react-syntax-highlighter'
 import js from 'react-syntax-highlighter/dist/esm/languages/hljs/javascript'
 import { atomOneDark } from 'react-syntax-highlighter/dist/esm/styles/hljs'
@@ -68,6 +68,9 @@ export default function SchemaValidation() {
   const [activeScenario, setActiveScenario] = useState(null)
   const [docs, setDocs]             = useState(null)
   const [runningStep, setRunningStep] = useState(null)
+  // Trava síncrona: dois cliques no mesmo instante chegam antes do re-render de
+  // `loading` e repetiam o passo (o duplo clique em "Inserir" gravava 10, não 5).
+  const passoEmCursoRef = useRef(false)
 
   const fetchStatus = async () => {
     const d = await call('/schema/status')
@@ -86,6 +89,8 @@ export default function SchemaValidation() {
   }
 
   const runStep = async (n, fn) => {
+    if (passoEmCursoRef.current) return
+    passoEmCursoRef.current = true
     setRunningStep(n)
     try {
       const result = await fn()
@@ -96,6 +101,7 @@ export default function SchemaValidation() {
         await fetchDocs()
       }
     } finally {
+      passoEmCursoRef.current = false
       setRunningStep(null)
     }
   }

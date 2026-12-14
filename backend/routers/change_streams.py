@@ -1,6 +1,7 @@
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from database import db
+from pymongo.errors import CollectionInvalid, OperationFailure
 from formato import brl
 from datetime import datetime, timezone
 import asyncio
@@ -155,8 +156,31 @@ def _watch_worker(generation: int, ready: threading.Event):
         ready.set()
 
 
+# Serializa /start: um duplo clique fazia a 2ª chamada responder "already_watching" antes de a 1ª
+# recriar a coleção; o front já disparava os inserts, que criavam a coleção sem pre/post-images, e
+# a 1ª falhava (namespace já existe com outras opções) sem abrir o stream. Agora a 2ª espera.
+_start_lock = threading.Lock()
+
+
+def _recriar_colecao_demo():
+    """Coleção limpa com pre/post-images; se outro caminho a recriou no meio, liga a opção por collMod."""
+    if "transacoes_cs_demo" in db.list_collection_names():
+        db["transacoes_cs_demo"].drop()
+    try:
+        db.create_collection("transacoes_cs_demo", changeStreamPreAndPostImages={"enabled": True})
+    except (CollectionInvalid, OperationFailure) as e:
+        if isinstance(e, OperationFailure) and e.code != 48:  # 48 = NamespaceExists
+            raise
+        db.command("collMod", "transacoes_cs_demo", changeStreamPreAndPostImages={"enabled": True})
+
+
 @router.post("/start")
 def start_watch():
+    with _start_lock:
+        return _iniciar_observacao()
+
+
+def _iniciar_observacao():
     with _state_lock:
         if _state["active"]:
             return {"status": "already_watching", "events_so_far": len(_state["events"])}
@@ -170,12 +194,7 @@ def start_watch():
     # Pre/post images habilitados para o stream entregar o before-image real
     # (fullDocumentBeforeChange) nos updates — base do audit trail.
     try:
-        if "transacoes_cs_demo" in db.list_collection_names():
-            db["transacoes_cs_demo"].drop()
-        db.create_collection(
-            "transacoes_cs_demo",
-            changeStreamPreAndPostImages={"enabled": True},
-        )
+        _recriar_colecao_demo()
     except Exception:
         with _state_lock:
             _state["active"] = False

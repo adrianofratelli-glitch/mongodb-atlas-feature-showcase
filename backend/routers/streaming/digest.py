@@ -142,6 +142,24 @@ def _canonico(valor: Any) -> Any:
     return f"{nome}:{valor}"
 
 
+# Prefixo de controle: um id textual real nunca começa com ele.
+_PREFIXO_NAO_TEXTUAL = "\x1f"
+
+
+def chave_e2e(valor: Any) -> str | None:
+    """Chave de `endToEndId` igual nos três caminhos.
+
+    Texto fica como está. O lote de inválidos grava id numérico, que chega como
+    `Int64` pelo change stream e como `{"$numberLong": ...}` pelo connector: a forma
+    canônica dá a mesma chave aos dois (e um dict nunca vira chave de dict).
+    """
+    if isinstance(valor, str):
+        return valor or None
+    if valor is None:
+        return None
+    return _PREFIXO_NAO_TEXTUAL + json.dumps(_canonico(valor), sort_keys=True, ensure_ascii=False)
+
+
 def digest_documento(doc: dict[str, Any]) -> bytes:
     """SHA-256 (16 bytes) da forma canônica de TODOS os campos do documento."""
     canon = json.dumps(_canonico(doc), sort_keys=True, ensure_ascii=False, separators=(",", ":"))
@@ -149,9 +167,13 @@ def digest_documento(doc: dict[str, Any]) -> bytes:
 
 
 def digest_agregado(por_id: dict[str, bytes]) -> str:
-    """SHA-256 sobre (endToEndId, hash do documento) em ordem de endToEndId."""
+    """SHA-256 sobre (endToEndId, hash do documento) em ordem de endToEndId.
+
+    As chaves vêm de `chave_e2e` (sempre texto). O filtro é defesa: misturar
+    tipos quebrava o `sorted` e a reconciliação voltava 500.
+    """
     h = hashlib.sha256()
-    for e2e in sorted(por_id):
+    for e2e in sorted(k for k in por_id if isinstance(k, str)):
         h.update(e2e.encode("utf-8"))
         h.update(b"\x00")
         h.update(por_id[e2e])

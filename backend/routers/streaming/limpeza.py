@@ -139,8 +139,18 @@ def _purge(col: str) -> tuple[int, int]:
         return removed, _resto_exato(conexao.sdb[col])
 
 
+# Um reset por vez: o duplo clique no Play disparava dois, que disputavam o stop
+# do processor no ASP; o perdedor voltava 409 e a tela dizia "Play cancelado".
+_reset_lock = asyncio.Lock()
+
+
 @router.post("/reset")
 async def reset(finalizar: bool = False):
+    async with _reset_lock:
+        return await _reset(finalizar)
+
+
+async def _reset(finalizar: bool = False):
     await gerador.generator.stop()
     # Contratos baratos e idempotentes. Além de evitar COLLSCAN na
     # reconciliação, isto cura ambientes preparados por versões antigas do

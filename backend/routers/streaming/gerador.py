@@ -122,8 +122,16 @@ class Generator:
         self.duration_s = duration_s
         self.ends_at = self.started_at + timedelta(seconds=duration_s) if duration_s else None
         self.task = asyncio.create_task(self._run())
+        self.task.add_done_callback(self._fim_da_execucao)
         if duration_s:
             self._auto_stop_task = asyncio.create_task(self._stop_after(duration_s))
+
+    @staticmethod
+    def _fim_da_execucao(task: asyncio.Task) -> None:
+        # Sem isto, uma execução que morre com erro some em silêncio: o status
+        # só mostra `running: false` e o motivo aparece no log apenas no GC.
+        if not task.cancelled() and task.exception() is not None:
+            logger.error("Gerador PIX encerrou com erro", exc_info=task.exception())
 
     def estender(self, segundos: int) -> datetime | None:
         """Empurra o fim da execução, mantendo o auto-stop coerente.
@@ -318,9 +326,11 @@ class Generator:
         inicio = time.monotonic()
         try:
             await conexao.acol_tx().insert_one(doc)
-        except PyMongoError:
+        except Exception:
             # Contado aqui, dentro da task blindada, e não em quem a aguarda: no
             # Parar, quem aguardava já foi cancelado e o erro se perderia.
+            # `Exception`, não só PyMongoError: numa eleição real o driver
+            # assíncrono deixou escapar `TimeoutError` do socket.
             self.write_errors += 1
             raise
         metricas.meter_write_ack.record((time.monotonic() - inicio) * 1000)
@@ -350,12 +360,15 @@ class Generator:
             doc = sintetico._new_transacao(self.run_id or "execucao-local", seq)
             try:
                 await self._insert_um(doc)
-            except PyMongoError:
+            except Exception:
                 # Durante uma eleição de primary o driver reabsorve a escrita
                 # sozinho (retryWrites). O que chega aqui é o que nem a
                 # retentativa salvou: conta como erro e some do fluxo, sem ser
                 # persistido — a reconciliação compara contra o que está na
                 # coleção, então continua fechando. `_gravar_um` já contou o erro.
+                # Qualquer `Exception` (não só PyMongoError): um worker que morre
+                # derruba o gather e a execução se declarava parada com os demais
+                # ainda gravando.
                 logger.exception("Falha ao inserir PIX individual")
             proximo += intervalo_s
             await asyncio.sleep(max(0.0, proximo - time.monotonic()))
@@ -367,11 +380,14 @@ class Generator:
                    for _ in range(workers)]
         try:
             await asyncio.gather(*tarefas)
-        except asyncio.CancelledError:
+        finally:
+            # Em QUALQUER saída, não só no cancelamento: se um worker morrer, o
+            # gather propaga o erro, a execução passa a "parada" e o Parar não
+            # alcança mais os outros — que seguiriam gravando sem fim (medido no
+            # Atlas durante um failover: ~110 escritas/s depois do fim previsto).
             for t in tarefas:
                 t.cancel()
             await asyncio.gather(*tarefas, return_exceptions=True)
-            raise
 
     # Um par a cada ~6 s: perto o bastante para a demo de 30 s render vários
     # sinais, longe o bastante para não virar o fluxo dominante da tela.

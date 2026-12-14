@@ -113,3 +113,86 @@ def test_insert_formata_valor_em_pt_br():
 def test_brl(valor, esperado):
     from formato import brl
     assert brl(valor) == esperado
+
+
+class _DbLento:
+    """Coleção que demora para ser recriada; registra a ordem das operações."""
+
+    def __init__(self):
+        self.ordem = []
+        self.existe = True
+
+    def list_collection_names(self):
+        return ["transacoes_cs_demo"] if self.existe else []
+
+    def __getitem__(self, nome):
+        db = self
+
+        class _Col:
+            def drop(self):
+                db.ordem.append("drop")
+                db.existe = False
+
+        return _Col()
+
+    def create_collection(self, nome, **opcoes):
+        import time as _t
+
+        _t.sleep(0.3)  # janela em que um segundo /start chegava e o front já disparava inserts
+        self.ordem.append("create")
+        self.existe = True
+
+    def command(self, *args, **kwargs):
+        self.ordem.append(("command",) + args)
+
+
+def _worker_que_abre(generation, ready):
+    ready.set()
+
+
+def test_dois_start_simultaneos_nao_quebram_a_simulacao(monkeypatch):
+    """Duplo clique em "Iniciar simulação": a 2ª chamada espera a 1ª preparar a coleção."""
+    import threading
+
+    db = _DbLento()
+    monkeypatch.setattr(cs, "db", db)
+    monkeypatch.setattr(cs, "_watch_worker", _worker_que_abre)
+    cs._state["active"] = False
+    respostas, erros = [], []
+
+    def chamar():
+        try:
+            respostas.append((cs.start_watch()["status"], list(db.ordem)))
+        except Exception as e:  # noqa: BLE001
+            erros.append(repr(e))
+
+    ts = [threading.Thread(target=chamar) for _ in range(2)]
+    [t.start() for t in ts]
+    [t.join(5) for t in ts]
+    cs._state["active"] = False
+
+    assert not erros
+    assert sorted(r[0] for r in respostas) == ["already_watching", "watching"]
+    # quem ouviu "already_watching" só recebe resposta depois da coleção recriada
+    ja = next(r for r in respostas if r[0] == "already_watching")
+    assert "create" in ja[1]
+
+
+def test_colecao_recriada_por_outro_caminho_ganha_pre_post_images(monkeypatch):
+    """Se um insert recria a coleção no meio, o start liga pre/post-images com collMod em vez de 500."""
+    from pymongo.errors import OperationFailure
+
+    db = _DbLento()
+
+    def create_que_colide(nome, **opcoes):
+        raise OperationFailure("namespace already exists, but with different options", code=48)
+
+    db.create_collection = create_que_colide
+    monkeypatch.setattr(cs, "db", db)
+    monkeypatch.setattr(cs, "_watch_worker", _worker_que_abre)
+    cs._state["active"] = False
+    try:
+        assert cs.start_watch()["status"] == "watching"
+    finally:
+        cs._state["active"] = False
+    assert ("command", "collMod", "transacoes_cs_demo") in db.ordem

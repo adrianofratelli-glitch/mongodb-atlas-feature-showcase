@@ -114,11 +114,11 @@ A função de negócio é o próprio handler: o pipeline é montado na função 
 
 ### 04 Schema Validation (`pages/SchemaValidation.jsx`)
 
-Passos numerados via `runStep` (`SchemaValidation.jsx:88`); lista de passos em `:115-145`.
+Passos numerados via `runStep` (`SchemaValidation.jsx:91`); lista de passos em `:121-145`.
 
 | Ação | Componente | HTTP | Handler | MongoDB (coleção da demo `COL`) |
 |---|---|---|---|---|
-| Estado inicial / **↻ Atualizar** | `SchemaValidation.jsx:73,84` | `GET /schema/status`, `GET /schema/documents` | `schema_validation.py:62`, `:222` | `listCollections`, `count_documents`, `find` |
+| Estado inicial / **↻ Atualizar** | `SchemaValidation.jsx:76,87` | `GET /schema/status`, `GET /schema/documents` | `schema_validation.py:62`, `:222` | `listCollections`, `count_documents`, `find` |
 | Passo 1: criar coleção | `:115` | `POST /schema/step1-create-collection` | `schema_validation.py:81` (`step1_create`) | `create_collection` |
 | Passo 2: inserir sem schema | `:121` | `POST /schema/step2-insert-without-schema` | `:90` (`step2_insert`) | `insert_many` |
 | Passo 3: ativar schema | `:127` | `POST /schema/step3-activate-schema` | `:163` (`step3_activate`) | `collMod` com `$jsonSchema` |
@@ -132,13 +132,13 @@ Passos numerados via `runStep` (`SchemaValidation.jsx:88`); lista de passos em `
 
 | Ação | Componente | HTTP | Handler | Função de negócio | MongoDB |
 |---|---|---|---|---|---|
-| **Iniciar demo** | `ChangeStreams.jsx:55` (`startDemo`) | `POST /change-streams/start` | `change_streams.py:159` | `start_watch` abre thread `_watch_worker` (`:93`) | `transacoes_cs_demo`: drop + `create_collection`, depois `watch` (`:96`) |
-| Feed ao vivo | `ChangeStreams.jsx:64` (`EventSource`) | `GET /change-streams/feed` (SSE) | `change_streams.py:249` | `stream_events` | lê eventos em memória (`_append_event` `:32`) |
-| Disparar insert/update/delete | `ChangeStreams.jsx:71` | `POST /change-streams/trigger?operacao=` | `change_streams.py:202` | `trigger_event` | `insert_one`, `update_one`, `delete_one` |
-| Parar / **Reiniciar** | `ChangeStreams.jsx:77,85,92` | `POST /change-streams/stop` | `change_streams.py:318` | `stop_watch` | fecha o cursor |
-| Ver coleção | `ChangeStreams.jsx:79` | `GET /change-streams/collection` | `change_streams.py:296` | `get_collection` | `count_documents`, `find` |
-| **Limpar coleção** | `ChangeStreams.jsx:97` | `DELETE /change-streams/clear` | `change_streams.py:328` | `clear_collection` | `drop` |
-| (existe, sem uso direto pela tela) | - | `GET /change-streams/events` | `change_streams.py:235` | `get_events` | - |
+| **Iniciar demo** | `ChangeStreams.jsx:58` (`startDemo`) | `POST /change-streams/start` | `change_streams.py:178` | `start_watch` abre thread `_watch_worker` (`:94`) | `transacoes_cs_demo`: drop + `create_collection`, depois `watch` (`:97`) |
+| Feed ao vivo | `ChangeStreams.jsx:69` (`EventSource`) | `GET /change-streams/feed` (SSE) | `change_streams.py:268` | `stream_events` | lê eventos em memória (`_append_event` `:33`) |
+| Disparar insert/update/delete | `ChangeStreams.jsx:76` | `POST /change-streams/trigger?operacao=` | `change_streams.py:221` | `trigger_event` | `insert_one`, `update_one`, `delete_one` |
+| Parar / **Reiniciar** | `ChangeStreams.jsx:82,91,99` | `POST /change-streams/stop` | `change_streams.py:337` | `stop_watch` | fecha o cursor |
+| Ver coleção | `ChangeStreams.jsx:84` | `GET /change-streams/collection` | `change_streams.py:315` | `get_collection` | `count_documents`, `find` |
+| **Limpar coleção** | `ChangeStreams.jsx:104` | `DELETE /change-streams/clear` | `change_streams.py:347` | `clear_collection` | `drop` |
+| (existe, sem uso direto pela tela) | - | `GET /change-streams/events` | `change_streams.py:254` | `get_events` | - |
 
 ### 06 Transações (`pages/Transactions.jsx`)
 
@@ -156,29 +156,29 @@ Modo "ao vivo" usa `/streaming/*`; modo "replay" usa `/replay/*` com o mesmo con
 
 | Ação | Componente | HTTP | Handler | Função de negócio | MongoDB / externo |
 |---|---|---|---|---|---|
-| Alternar **Ao vivo / Replay** | `Streaming.jsx:524-550` | só estado local; replay carrega `GET /replay/manifest` (`:174`) | `replay.py:180` | `manifest` | lê `data/replay_streaming.json` |
-| **Iniciar** corrida | `Streaming.jsx:192` (`iniciar`) | `POST /streaming/reset` (`:236`) e `POST /streaming/generator/start` (`:259`); replay: `POST /replay/play` | `streaming/limpeza.py:143`, `streaming/gerador.py:449` | `reset` limpa a rodada; `generator_start` -> `Generator.start` (`:101`) | `transacoes`: `insert_many`/`insert_one` (`Generator._insert_batch` `:252`, `_insert_um` `:316`) |
-| **Parar** | `Streaming.jsx:255` (`stopGen`) | `POST /streaming/generator/stop` (ou `/replay/stop`) | `streaming/gerador.py:464` | `Generator.stop` (`:157`) | - |
-| **Resetar execução** | `Streaming.jsx:303` (`resetExecucao`) | `POST /streaming/reset` | `streaming/limpeza.py:143` | `reset`: `_drop_and_recreate` 2183, `_purge` 2215, `_resto_exato` 2200, para o ASP via `_asp_stop_wait` 2150 | `transacoes`, `metricas_janela`, `dlq`, `dlq_audit`, `consumer_checkpoints`; `delete_many` em `geo.sinais_ao_vivo` (`:226`) |
-| Coluna 1: eventos Change Streams | `Streaming.jsx:321` (`useSse`) | `GET /streaming/changestream` (SSE) | `streaming/changestream.py:360` | `ChangeStreamCluster` (`:295`) / `ChangeStreamWorker` (`:32`) | `transacoes`: `watch` (`:197`); checkpoint em `consumer_checkpoints` |
-| Derrubar e retomar o cursor | `Streaming.jsx:339` (`dropResume`) | `POST /streaming/changestream/drop-resume` | `streaming/changestream.py:374` | `ChangeStreamCluster.request_drop` | resume token em `consumer_checkpoints` |
-| Coluna 2: Kafka Connector | `Streaming.jsx:346` (`useSse`), status `:385` | `GET /streaming/kafka` (SSE), `GET /streaming/kafka/status` | `streaming/kafka.py:344`, `:297` | `KafkaConsumer` (`:36`), `classifica_connectors` (`:167`) | Kafka Connect REST + broker Kafka (sem query Mongo) |
-| **Reiniciar Kafka** / consumidor | `Streaming.jsx:364`, `:399` | `POST /streaming/kafka/restart`, `POST /streaming/kafka/consumer/restart` | `streaming/kafka.py:325`, `:333` | `_connector_restart_sync` (`:238`), `KafkaConsumer.restart` (`:61`) | Kafka Connect REST |
-| Coluna 3: Atlas Stream Processing | `Streaming.jsx:379` (`useSse`), status `:416` | `GET /streaming/asp` (SSE), `GET /streaming/asp/status` | `streaming/asp.py:319`, `:214` | `AspWatcher` (`:247`), `_asp_runtime_stats` (`:103`), `_asp_totais` (`:201`) | `metricas_janela`: `watch` (`:271`), `find` (`:322`), `aggregate` (`:204`) |
-| Injetar 1 / 1000 inválidos (ASP) | `Streaming.jsx:469` (`injectInvalid`) | `POST /streaming/asp/inject-invalid?quantidade=` | `streaming/asp.py:361` | `asp_inject_invalid` + `_doc_invalido` (`:347`) | `transacoes`: `insert_many` (`:376`) |
-| **Reprocessar DLQ** | `Streaming.jsx:472` (`reprocessarDlq`) | `POST /streaming/asp/dlq/reprocessar` | `streaming/asp.py:508` | `_reprocessa_dlq` (`:421`) | `dlq` (find/delete_many), `transacoes` (insert_one), `dlq_audit` (replace_one) |
-| Resumo da DLQ | `Streaming.jsx:413` | `GET /streaming/asp/dlq/resumo` | `streaming/asp.py:417` | `_dlq_resumo` (`:393`) | `dlq`: aggregate + `count_documents` |
-| **Reiniciar ASP do checkpoint** | `Streaming.jsx:476` | `POST /streaming/asp/restart-checkpoint` | `streaming/asp.py:240` | `_asp_restart_from_checkpoint` (`:138`) | comandos `stopStreamProcessor`/`startStreamProcessor` na instância ASP |
-| Falha: **derrubar connector** | `Streaming.jsx:260` | `POST /streaming/falha/connector` | `streaming/falhas.py:73` | `_connector_derrubar_sync` (`streaming/kafka.py:265`) | Kafka Connect REST |
-| Falha: **evento inválido** | `Streaming.jsx:290` | `POST /streaming/falha/evento-invalido` | `streaming/falhas.py:82` | `falha_evento_invalido` | `transacoes`: `insert_one` (`:103`) |
-| Falha: **schema incompatível** | `Streaming.jsx:281` | `POST /streaming/falha/schema-incompativel` | `streaming/falhas.py:150` | `falha_schema_incompativel` | `transacoes`: `insert_one` (`:173`) |
-| Falha: **forçar failover** | `Streaming.jsx:272` | `POST /streaming/falha/failover` | `streaming/falhas.py:15` | `_atlas_test_failover_sync` (`streaming/atlas_admin.py:70`) + `_acompanha_failover` (`:200`) | Atlas Admin API (testFailover) |
-| Painel de reconciliação | `Streaming.jsx:428,437` | `GET /streaming/reconciliacao?run_id=` | `streaming/conferencia.py:236` | `_reconcile_run` (`:94`), `_fonte_conferivel` (`:38`), `_digest_da_fonte` (`:29`) | `transacoes`, `metricas_janela`, `dlq`, `dlq_audit` |
-| Folga de CPU do primário | `Streaming.jsx:408` | `GET /streaming/folga` | `streaming/diagnostico.py:538` | `_folga_cluster_sync` (`:382`) | Atlas Admin API (métricas) |
-| Latência de leitura / oplog | `Streaming.jsx:413` | `GET /streaming/leitura`, `GET /streaming/oplog` | `streaming/diagnostico.py:280`, `:294` | `SondaLeitura` (`:224`), `_oplog_janela` (`:189`) | `transacoes` (`find_one`), `local.oplog.rs` |
-| Cenário/preset de TPS | `Streaming.jsx:162,664` | `GET /streaming/cenario`, `GET /streaming/rede`, `GET /streaming/contrato` | `streaming/diagnostico.py:662`, `:563`, `streaming/falhas.py:130` | `cenario`, `_medir_rtt` (`streaming/diagnostico.py:542`), `contrato` | `ping` (rede) |
+| Alternar **Ao vivo / Replay** | `Streaming.jsx:530-550` | só estado local; replay carrega `GET /replay/manifest` (`:177`) | `replay.py:180` | `manifest` | lê `data/replay_streaming.json` |
+| **Iniciar** corrida | `Streaming.jsx:195` (`iniciar`) | `POST /streaming/reset` (`:241`) e `POST /streaming/generator/start` (`:265`); replay: `POST /replay/play` | `streaming/limpeza.py:148`, `streaming/gerador.py:465` | `reset` limpa a rodada; `generator_start` -> `Generator.start` (`:101`) | `transacoes`: `insert_many`/`insert_one` (`Generator._insert_batch` `:260`, `_insert_um` `:324`) |
+| **Parar** | `Streaming.jsx:261` (`stopGen`) | `POST /streaming/generator/stop` (ou `/replay/stop`) | `streaming/gerador.py:480` | `Generator.stop` (`:165`) | - |
+| **Resetar execução** | `Streaming.jsx:309` (`resetExecucao`) | `POST /streaming/reset` | `streaming/limpeza.py:148` | `reset`: `_drop_and_recreate` 2183, `_purge` 2215, `_resto_exato` 2200, para o ASP via `_asp_stop_wait` 2150 | `transacoes`, `metricas_janela`, `dlq`, `dlq_audit`, `consumer_checkpoints`; `delete_many` em `geo.sinais_ao_vivo` (`:236`) |
+| Coluna 1: eventos Change Streams | `Streaming.jsx:327` (`useSse`) | `GET /streaming/changestream` (SSE) | `streaming/changestream.py:360` | `ChangeStreamCluster` (`:295`) / `ChangeStreamWorker` (`:32`) | `transacoes`: `watch` (`:197`); checkpoint em `consumer_checkpoints` |
+| Derrubar e retomar o cursor | `Streaming.jsx:345` (`dropResume`) | `POST /streaming/changestream/drop-resume` | `streaming/changestream.py:374` | `ChangeStreamCluster.request_drop` | resume token em `consumer_checkpoints` |
+| Coluna 2: Kafka Connector | `Streaming.jsx:352` (`useSse`), status `:391` | `GET /streaming/kafka` (SSE), `GET /streaming/kafka/status` | `streaming/kafka.py:359`, `:312` | `KafkaConsumer` (`:39`), `classifica_connectors` (`:182`) | Kafka Connect REST + broker Kafka (sem query Mongo) |
+| **Reiniciar Kafka** / consumidor | `Streaming.jsx:370`, `:405` | `POST /streaming/kafka/restart`, `POST /streaming/kafka/consumer/restart` | `streaming/kafka.py:340`, `:348` | `_connector_restart_sync` (`:253`), `KafkaConsumer.restart` (`:64`) | Kafka Connect REST |
+| Coluna 3: Atlas Stream Processing | `Streaming.jsx:385` (`useSse`), status `:422` | `GET /streaming/asp` (SSE), `GET /streaming/asp/status` | `streaming/asp.py:319`, `:214` | `AspWatcher` (`:247`), `_asp_runtime_stats` (`:103`), `_asp_totais` (`:201`) | `metricas_janela`: `watch` (`:271`), `find` (`:322`), `aggregate` (`:204`) |
+| Injetar 1 / 1000 inválidos (ASP) | `Streaming.jsx:475` (`injectInvalid`) | `POST /streaming/asp/inject-invalid?quantidade=` | `streaming/asp.py:361` | `asp_inject_invalid` + `_doc_invalido` (`:347`) | `transacoes`: `insert_many` (`:376`) |
+| **Reprocessar DLQ** | `Streaming.jsx:478` (`reprocessarDlq`) | `POST /streaming/asp/dlq/reprocessar` | `streaming/asp.py:508` | `_reprocessa_dlq` (`:421`) | `dlq` (find/delete_many), `transacoes` (insert_one), `dlq_audit` (replace_one) |
+| Resumo da DLQ | `Streaming.jsx:419` | `GET /streaming/asp/dlq/resumo` | `streaming/asp.py:417` | `_dlq_resumo` (`:393`) | `dlq`: aggregate + `count_documents` |
+| **Reiniciar ASP do checkpoint** | `Streaming.jsx:482` | `POST /streaming/asp/restart-checkpoint` | `streaming/asp.py:240` | `_asp_restart_from_checkpoint` (`:138`) | comandos `stopStreamProcessor`/`startStreamProcessor` na instância ASP |
+| Falha: **derrubar connector** | `Streaming.jsx:266` | `POST /streaming/falha/connector` | `streaming/falhas.py:73` | `_connector_derrubar_sync` (`streaming/kafka.py:280`) | Kafka Connect REST |
+| Falha: **evento inválido** | `Streaming.jsx:296` | `POST /streaming/falha/evento-invalido` | `streaming/falhas.py:82` | `falha_evento_invalido` | `transacoes`: `insert_one` (`:103`) |
+| Falha: **schema incompatível** | `Streaming.jsx:287` | `POST /streaming/falha/schema-incompativel` | `streaming/falhas.py:150` | `falha_schema_incompativel` | `transacoes`: `insert_one` (`:173`) |
+| Falha: **forçar failover** | `Streaming.jsx:278` | `POST /streaming/falha/failover` | `streaming/falhas.py:15` | `_atlas_test_failover_sync` (`streaming/atlas_admin.py:70`) + `_acompanha_failover` (`:200`) | Atlas Admin API (testFailover) |
+| Painel de reconciliação | `Streaming.jsx:434,443` | `GET /streaming/reconciliacao?run_id=` | `streaming/conferencia.py:249` | `_reconcile_run` (`:107`), `_fonte_conferivel` (`:42`), `_digest_da_fonte` (`:33`) | `transacoes`, `metricas_janela`, `dlq`, `dlq_audit` |
+| Folga de CPU do primário | `Streaming.jsx:414` | `GET /streaming/folga` | `streaming/diagnostico.py:538` | `_folga_cluster_sync` (`:382`) | Atlas Admin API (métricas) |
+| Latência de leitura / oplog | `Streaming.jsx:419` | `GET /streaming/leitura`, `GET /streaming/oplog` | `streaming/diagnostico.py:280`, `:294` | `SondaLeitura` (`:224`), `_oplog_janela` (`:189`) | `transacoes` (`find_one`), `local.oplog.rs` |
+| Cenário/preset de TPS | `Streaming.jsx:165,670` | `GET /streaming/cenario`, `GET /streaming/rede`, `GET /streaming/contrato` | `streaming/diagnostico.py:662`, `:563`, `streaming/falhas.py:130` | `cenario`, `_medir_rtt` (`streaming/diagnostico.py:542`), `contrato` | `ping` (rede) |
 
-Rotas só de apoio, sem botão direto: `GET /streaming/perfil-valores` (`streaming/diagnostico.py:167`), `GET /streaming/generator/status` (usada pelo polling, `Streaming.jsx:181`), `GET /streaming/asp/dlq` (`streaming/asp.py:514`), `GET /streaming/asp/janelas` (`streaming/asp.py:522`), `GET /streaming/changestream/status` (`streaming/changestream.py:380`), `GET /streaming/falha/failover/status` (`streaming/falhas.py:68`).
+Rotas só de apoio, sem botão direto: `GET /streaming/perfil-valores` (`streaming/diagnostico.py:167`), `GET /streaming/generator/status` (usada pelo polling, `Streaming.jsx:184`), `GET /streaming/asp/dlq` (`streaming/asp.py:514`), `GET /streaming/asp/janelas` (`streaming/asp.py:522`), `GET /streaming/changestream/status` (`streaming/changestream.py:380`), `GET /streaming/falha/failover/status` (`streaming/falhas.py:68`).
 
 ### 08 Busca (`pages/Busca.jsx`; backend `routers/busca.py`)
 
@@ -212,12 +212,12 @@ Briefing com o texto completo de cada query: [queries.md](briefing/queries.md). 
 | `$setWindowFields` | `aggregations.py::window_functions` (`:199`) | aggregate (`:234`) | `produtos` |
 | `$bucketAuto` | `aggregations.py::bucket_auto` (`:243`) | aggregate (`:257`) | `produtos` |
 | Schema validation | `schema_validation.py` (`:84`-`:231`) | `create_collection`, `collMod` (`:123,124,166`), `insert_*`, `update_many`, `drop` | coleção da demo `COL` |
-| Change stream da demo | `change_streams.py::_watch_worker` (`:93`, `watch` em `:96`) | `watch` | `transacoes_cs_demo` |
+| Change stream da demo | `change_streams.py::_watch_worker` (`:94`, `watch` em `:97`) | `watch` | `transacoes_cs_demo` |
 | Eventos da demo | `change_streams.py::start_watch/trigger_event/get_collection/clear_collection` | `create_collection`, `insert_one`, `update_one`, `delete_one`, `find`, `drop` | `transacoes_cs_demo` |
 | Transação de compra | `transactions.py::executar_transacao` (`:39`, callback `with_transaction` `:135`) | `with_transaction` com 4 operações | `produtos`, `pedidos_demo`, `estoque_demo`, `pagamentos_demo` |
 | Benchmark de transação | `transactions.py::_benchmark` (`:294`) e `_transacao_multi` (`:262`) | `with_transaction` (`:327,:371`), `getParameter transactionLifetimeLimitSeconds` (`:256`) | coleções `BENCH_COL_*` |
 | Medição da tese | `tese.py::_medir_*` (`:60-140`) | `find`+`explain` (`:74,:76`), aggregate (`:99`), `create_collection` com `$jsonSchema` (`:106`), `watch` (`:125`), `with_transaction` (`:149`) | `produtos` + coleções temporárias |
-| Gerador de carga | `streaming/gerador.py::Generator._insert_batch` (`:252`, `:268`), `_insert_um` (`:316`) | `insert_many(ordered=False)`, `insert_one` (driver assíncrono `AsyncMongoClient`, `acol_tx` `streaming/conexao.py:24`) | `pix.transacoes` |
+| Gerador de carga | `streaming/gerador.py::Generator._insert_batch` (`:260`, `:276`), `_insert_um` (`:324`) | `insert_many(ordered=False)`, `insert_one` (driver assíncrono `AsyncMongoClient`, `acol_tx` `streaming/conexao.py:24`) | `pix.transacoes` |
 | Índices do streaming | `streaming/conexao.py::_ensure_indexes` (`:52`) | `create_index` único em `endToEndId`, `run_id`, TTL em `ts` (`:68-78`), `command` (`:87`) | `transacoes` |
 | Change stream por partição | `streaming/changestream.py::ChangeStreamWorker._run` (`:179`, `watch` `:197`) | `watch` com pipeline e resume token | `transacoes` |
 | Checkpoint do resume token | `ChangeStreamWorker._load_checkpoint/_persist_checkpoint/discard_checkpoint` (`:2546-2591`) | `find_one`, `replace_one`, `delete_one` | `consumer_checkpoints` |
@@ -228,8 +228,8 @@ Briefing com o texto completo de cada query: [queries.md](briefing/queries.md). 
 | Latência de leitura | `streaming/diagnostico.py::SondaLeitura._consulta` (`:254`) | `find_one` por `endToEndId` | `transacoes` |
 | Oplog / serverStatus | `streaming/diagnostico.py::_oplog_janela` (`:189`), `_oplatencies_writes` (`streaming/metricas.py:135`) | `find` em `$natural` no oplog, `serverStatus` | `local.oplog.rs` |
 | DLQ | `streaming/asp.py::_dlq_resumo` (`:393`), `_reprocessa_dlq` (`:421`), `asp_dlq` (`:514`) | aggregate por motivo, `find`, `delete_many`, `replace_one` | `dlq`, `dlq_audit`, `transacoes` |
-| Reconciliação | `streaming/conferencia.py::_fonte_conferivel` (`:38`), `_reconcile_run` (`:94`), `reconciliacao` (`:236`) | aggregate, `find`, `count_documents` | `transacoes`, `metricas_janela`, `dlq`, `dlq_audit` |
-| Reset do streaming | `streaming/limpeza.py::_drop_and_recreate` (`:79`), `_resto_exato` (`:96`), `_purge` (`:111`), `reset` (`:143`) | `drop`, `count_documents(limit=1)`, `delete_many` | coleções do streaming + `geo.sinais_ao_vivo` |
+| Reconciliação | `streaming/conferencia.py::_fonte_conferivel` (`:42`), `_reconcile_run` (`:107`), `reconciliacao` (`:249`) | aggregate, `find`, `count_documents` | `transacoes`, `metricas_janela`, `dlq`, `dlq_audit` |
+| Reset do streaming | `streaming/limpeza.py::_drop_and_recreate` (`:79`), `_resto_exato` (`:96`), `_purge` (`:111`), `reset` (`:148`) | `drop`, `count_documents(limit=1)`, `delete_many` | coleções do streaming + `geo.sinais_ao_vivo` |
 | Controle do ASP | `streaming/limpeza.py::_asp_command` (`:28`), `_asp_stop_wait` (`:46`), `_asp_restart_from_checkpoint` (`streaming/asp.py:138`) | `listStreamProcessors`, `stopStreamProcessor`, `startStreamProcessor` | instância ASP (outra connection string) |
 | Busca textual | `busca.py::buscar` (`:137`), `criar_indice` (`:89`), `_info_indice` (`:53`) | `$search` (`compound`: `text` com `fuzzy`, `equals`), `$searchMeta` (`facet`), `$listSearchIndexes`, `createSearchIndexes` | `produtos` |
 | Reset geral | `scripts/reset_demo.py::reset` (`:92`) | drop só das coleções dos módulos + seed | vários (ver script) |
@@ -250,7 +250,7 @@ Briefing com o texto completo de cada query: [queries.md](briefing/queries.md). 
 
 **Chamadas externas** (todas sem LLM): Atlas Admin API (`hot_cold.py::_atlas_request`, `streaming/diagnostico.py::_atlas_get`, `streaming/atlas_admin.py::_atlas_test_failover_sync`), Kafka Connect REST e broker Kafka (`streaming/kafka.py`: `_connector_*_sync`, `KafkaConsumer`), instância de Atlas Stream Processing (`streaming/limpeza.py::_asp_command`). Não há Grove, Voyage nem Langfuse.
 
-**Resto do módulo Geo:** o `docs/briefing/architecture.md` diz que não existe mais código de Geo (a tela de fato saiu), mas ainda há rastro no código: `GEO_DB_NOME`/`COL_SINAIS` (`streaming/sintetico.py:35-36`), limpeza de `geo.sinais_ao_vivo` no `reset` (`streaming/limpeza.py:226`), `backend/data/municipios.json` lido pelo gerador (`streaming/sintetico.py:42`), `scripts/setup-asp-geo.js` e `GEO_DB`/`ASP_GEO_PROCESSOR_NAME` no `.env.example`. O módulo de tela foi removido; o canal "cartão presencial" do gerador e o segundo processor ainda existem.
+**Resto do módulo Geo:** o `docs/briefing/architecture.md` diz que não existe mais código de Geo (a tela de fato saiu), mas ainda há rastro no código: `GEO_DB_NOME`/`COL_SINAIS` (`streaming/sintetico.py:35-36`), limpeza de `geo.sinais_ao_vivo` no `reset` (`streaming/limpeza.py:236`), `backend/data/municipios.json` lido pelo gerador (`streaming/sintetico.py:42`), `scripts/setup-asp-geo.js` e `GEO_DB`/`ASP_GEO_PROCESSOR_NAME` no `.env.example`. O módulo de tela foi removido; o canal "cartão presencial" do gerador e o segundo processor ainda existem.
 
 ## 5. "Quero mexer em..." (atalhos)
 
@@ -261,7 +261,7 @@ Briefing com o texto completo de cada query: [queries.md](briefing/queries.md). 
 - Mudar o schema validado -> `backend/routers/schema_validation.py` (`step3_activate`, `:163`).
 - Adicionar uma rota nova -> criar função no router do módulo; se for módulo novo, registrar em `backend/main.py:85-94` (`include_router`). Lembrar: SSE tem que ser `GET` (o `MutationGuardMiddleware` barra o resto).
 - Mudar o que a transação faz -> `backend/routers/transactions.py::executar_transacao` (`:39`).
-- Mudar taxa/duração do gerador de streaming -> `STREAMING_DEMO_TPS`/`STREAMING_DEMO_DURATION_S` no `.env`; presets na tela em `Streaming.jsx:664`; lógica em `streaming/gerador.py::Generator` (`:23`).
+- Mudar taxa/duração do gerador de streaming -> `STREAMING_DEMO_TPS`/`STREAMING_DEMO_DURATION_S` no `.env`; presets na tela em `Streaming.jsx:670`; lógica em `streaming/gerador.py::Generator` (`:23`).
 - Mudar dados da demo (seed) -> `backend/seed_data.py`; reset -> `scripts/reset_demo.py`.
 - Mudar a corrida gravada do modo replay -> regravar com `scripts/capture_replay.py`; leitura em `backend/routers/replay.py`.
 - Mudar permissão de mutação/CORS -> `backend/security.py` e `ALLOWED_ORIGINS` / `DEMO_ADMIN_TOKEN` no `.env`.

@@ -3,14 +3,18 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from typing import Any
 
 from bson import Decimal128
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, HTTPException, Query
+from pymongo.errors import PyMongoError
 
 from formato import brl
 
 from . import conexao, config, digest, gerador, rastreio
+
+logger = logging.getLogger("showcase.streaming")
 
 router = APIRouter()
 
@@ -29,8 +33,8 @@ _digest_fonte_cache: dict[str, tuple[tuple[int, int, int], str]] = {}
 def _digest_da_fonte(run_id: str) -> str:
     por_id: dict[str, bytes] = {}
     for doc in conexao.sdb[config.COL_TX].find({"run_id": run_id}):
-        e2e = doc.get("endToEndId")
-        if isinstance(e2e, str) and e2e:
+        e2e = digest.chave_e2e(doc.get("endToEndId"))
+        if e2e:
             por_id[e2e] = digest.digest_documento(doc)
     return digest.digest_agregado(por_id)
 
@@ -76,11 +80,20 @@ def _fonte_conferivel(run_id: str) -> dict[str, Any]:
         em_cache = _digest_fonte_cache.get(run_id)
         if em_cache and em_cache[0] == assinatura:
             digest = em_cache[1]
+            digest_estado = "calculado"
         else:
-            digest = _digest_da_fonte(run_id)
-            _digest_fonte_cache.clear()
-            _digest_fonte_cache[run_id] = (assinatura, digest)
-        digest_estado = "calculado"
+            try:
+                digest = _digest_da_fonte(run_id)
+            except PyMongoError:
+                # Eleição de primary ou rede: ler documento a documento estoura o
+                # socket. A conferência segue com contagem e valor; o digest volta
+                # na próxima consulta (a tela consulta a cada 3 s). Nada em cache.
+                logger.warning("Digest da fonte indisponível agora para %s", run_id, exc_info=True)
+                digest_estado = "indisponivel"
+            else:
+                _digest_fonte_cache.clear()
+                _digest_fonte_cache[run_id] = (assinatura, digest)
+                digest_estado = "calculado"
 
     return {
         "documentos": documentos,
@@ -248,4 +261,10 @@ async def reconciliacao(
         alvo = ultimo.get("run_id") if ultimo else None
     if not alvo:
         return {"estado": "sem_execucao", "mensagem": "Inicie o gerador para criar uma execução reconciliável."}
-    return await asyncio.to_thread(_reconcile_run, alvo)
+    try:
+        return await asyncio.to_thread(_reconcile_run, alvo)
+    except PyMongoError as exc:
+        # Atlas instável (eleição, rede): 503 explícito, não "Falha interna". A tela
+        # mantém a última conferência e tenta de novo no próximo ciclo.
+        logger.warning("Reconciliação indisponível agora: %s", type(exc).__name__)
+        raise HTTPException(status_code=503, detail="Atlas indisponível no momento; a conferência tenta de novo.") from exc

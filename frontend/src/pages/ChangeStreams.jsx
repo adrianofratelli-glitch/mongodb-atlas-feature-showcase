@@ -42,6 +42,9 @@ export default function ChangeStreams() {
   const feedRef  = useRef(null)
   const timerRef = useRef([])
   const listRef  = useRef(null)
+  // Trava síncrona: dois cliques no mesmo instante chegam antes do re-render que troca de fase,
+  // e cada um agendaria as 20 operações e abriria um feed próprio.
+  const emCursoRef = useRef(false)
 
   useEffect(() => {
     if (listRef.current) listRef.current.scrollTop = listRef.current.scrollHeight
@@ -53,13 +56,15 @@ export default function ChangeStreams() {
   }, [])
 
   const startDemo = async () => {
+    if (emCursoRef.current) return
+    emCursoRef.current = true
     feedRef.current?.close()
     timerRef.current.forEach(clearTimeout)
     timerRef.current = []
     setPhase('running')
     setEvents([])
     const res = await call('/change-streams/start', { method: 'POST' })
-    if (!res) { setPhase('idle'); return }
+    if (!res) { emCursoRef.current = false; setPhase('idle'); return }
 
     const feed = new EventSource('/api/change-streams/feed')
     feed.onmessage = (e) => {
@@ -78,6 +83,7 @@ export default function ChangeStreams() {
       feedRef.current?.close()
       const col = await call('/change-streams/collection')
       if (col) setCollection(col)
+      emCursoRef.current = false
       setPhase('done')
     }, lastDelay)
     timerRef.current.push(tStop)
@@ -87,6 +93,7 @@ export default function ChangeStreams() {
     feedRef.current?.close()
     timerRef.current.forEach(clearTimeout)
     timerRef.current = []
+    emCursoRef.current = false
     setPhase('stopping')
     setEvents([])
     setCollection(null)

@@ -140,6 +140,9 @@ function SessaoStreaming({ modo, setModo }) {
   const base = replay ? '/replay' : ''
   const [sessaoLive, setSessaoLive] = useState(false)
   const [preparando, setPreparando] = useState(false)
+  // Trava síncrona do Play: dois cliques no mesmo instante chegam antes do
+  // re-render de `preparando` e disparavam dois /reset concorrentes.
+  const iniciandoRef = useRef(false)
   // Por que o Play não começou. Um botão que não faz nada é o pior desfecho
   // possível numa apresentação.
   const [avisoPlay, setAvisoPlay] = useState('')
@@ -195,6 +198,8 @@ function SessaoStreaming({ modo, setModo }) {
       refreshGen()
       return
     }
+    if (iniciandoRef.current) return
+    iniciandoRef.current = true
     setPreparando(true)
     try {
       // Toda rodada começa isolada. Sem isto, documentos/janelas e o run_id da
@@ -248,6 +253,7 @@ function SessaoStreaming({ modo, setModo }) {
       setGen((prev) => ({ ...(prev || {}), ...started }))
       refreshGen()
     } finally {
+      iniciandoRef.current = false
       setPreparando(false)
     }
   }, [call, cenario?.default_duration_s, refreshGen, replay, tpsSelecionado, modoSelecionado])
@@ -1232,7 +1238,9 @@ function SessaoStreaming({ modo, setModo }) {
               ? <> · não calculado acima de {num(reconciliacao.conferencia.limite_digest)} documentos</>
               : reconciliacao?.conferencia?.digest_estado === 'aguardando_fim_da_execucao'
                 ? <> · calculado quando o gerador parar</>
-                : null}.
+                : reconciliacao?.conferencia?.digest_estado === 'indisponivel'
+                  ? <> · leitura da fonte indisponível agora (Atlas instável); recalcula na próxima consulta</>
+                  : null}.
             O ASP entrega agregado por janela: confere por contagem e valor, dentro do arredondamento
             declarado de cada janela, e não tem documento para comparar.
           </span>
