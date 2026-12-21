@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Module 04 on a phone: the validation status bar wraps instead of pushing the page 188 px wider than a 360 px screen.
 - Refactor: the package `__init__` files from the earlier splits resolve names through the package's own submodules (`self.__dict__`) instead of `sys.modules`, so a re-import elsewhere (as tests do) cannot mix the state of two copies. No behaviour change.
 - Break-testing against the live cluster (test failover, fault injection during a run, double clicks) found and fixed these:
   - Module 07 generator: during a primary election one write worker died with an error that is not a `PyMongoError`; `asyncio.gather` propagated it, the run reported `running: false`, and the other ~40 workers kept writing with nothing able to stop them (measured: ~110 writes/s after the scheduled end, survived *Stop* and *Reset* until a backend restart). Workers now absorb any write error, every exit of the run cancels all of them, and a run that ends with an error is logged.
