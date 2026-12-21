@@ -172,9 +172,9 @@ export default function SchemaValidation() {
         </div>
       </div>
 
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
         {status && (
-          <div style={{ display: 'flex', gap: 8 }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
             <span className={`badge ${status.constraint_active ? 'badge-green' : status.schema_active ? 'badge-blue' : 'badge-gray'}`}>
               Validação: {status.constraint_active ? 'CONSTRAINT' : status.schema_active ? 'STRICT' : 'inativa'}
             </span>
