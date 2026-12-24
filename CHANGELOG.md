@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Remove código sem uso: `_digest_de` (digest legado). Sem mudança de comportamento.
 - Module 04 on a phone: the validation status bar wraps instead of pushing the page 188 px wider than a 360 px screen.
 - Refactor: the package `__init__` files from the earlier splits resolve names through the package's own submodules (`self.__dict__`) instead of `sys.modules`, so a re-import elsewhere (as tests do) cannot mix the state of two copies. No behaviour change.
 - Break-testing against the live cluster (test failover, fault injection during a run, double clicks) found and fixed these:

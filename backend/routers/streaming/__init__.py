@@ -72,7 +72,7 @@ _DONO = {
         "meter_write_ack",
     ), "metricas"),
     **dict.fromkeys((
-        "_EXT_NUM", "_canonico", "_digest_de", "_ms_de_data", "_num_canonico", "_valor_json", "centavos_de",
+        "_EXT_NUM", "_canonico", "_ms_de_data", "_num_canonico", "_valor_json", "centavos_de",
         "digest_agregado", "digest_documento", "_PREFIXO_NAO_TEXTUAL", "chave_e2e",
     ), "digest"),
     **dict.fromkeys((

@@ -51,11 +51,6 @@ def _valor_json(valor: Any) -> Any:
     return valor
 
 
-def _digest_de(end_to_end_id: str) -> int:
-    """8 bytes de blake2b do identificador (legado: digest XOR do conjunto)."""
-    return int.from_bytes(hashlib.blake2b(end_to_end_id.encode(), digest_size=8).digest(), "big")
-
-
 # ---------------------------------------------------------------------------
 # Digest de conteúdo por documento
 # ---------------------------------------------------------------------------
